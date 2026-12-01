@@ -227,6 +227,18 @@ export function SatiThermalPrintModal({
 
   const isUltraBlack = thermalSettings.highContrast;
 
+  const normalizedTecnico = (data.tecnico || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase();
+
+  const thermalHeaderTitle = !normalizedTecnico
+    ? "NISSEI · POST-VENTA CDE"
+    : normalizedTecnico === "emap sa" || normalizedTecnico.includes("emap")
+      ? "NISSEI · RECEPCION CDE"
+      : "NISSEI · RECEPCION BARRAIL";
+
   if (!mounted) return null;
 
   const modalContent = (
@@ -580,7 +592,7 @@ export function SatiThermalPrintModal({
             {/* Encabezado Térmico Limpio (Fondo Blanco, Borde Negro 2px - Previene Sobrecalentamiento Térmico) */}
             <div className={`text-center ${isUltraBlack ? "border-b-[3px]" : "border-b-2"} border-black pb-2 print:pb-1.5 print:pt-1 space-y-1`}>
               <div className="border-2 border-black bg-white text-black px-2 py-1 font-heading text-[13px] font-black uppercase tracking-wider block w-full print:border-2 print:border-black print:bg-white print:text-black">
-                NISSEI · POST-VENTA CDE
+                {thermalHeaderTitle}
               </div>
               <div className="inline-block px-2 py-0.5 font-mono text-[10px] uppercase text-black font-black border border-black bg-white">
                 {data.subtitulo || "ORDEN DE SERVICIO TÉCNICO SATI"}
