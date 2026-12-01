@@ -1140,23 +1140,47 @@ export async function POST(req: NextRequest) {
         idOrden,
         idOrdenAsu,
         idOrdenCde,
+        prevIdOrdenCde,
+        clearCrossMatch,
         fechaIngresoAsu,
+        fechaVenta,
         fechaIngresoCde,
         fechaDespachoCde,
         fechaRecibidoAsu,
+        fechaEntregadaAsu,
         recibidoEnDeposito,
       } = body;
+
+      const targetAsuId = String(idOrdenAsu || (idOrden && parseInt(String(idOrden), 10) < 100000 ? idOrden : "") || "").trim();
+      const cleanCdeId = idOrdenCde !== undefined && idOrdenCde !== null ? String(idOrdenCde).trim() : "";
+      const cleanPrevCdeId = prevIdOrdenCde !== undefined && prevIdOrdenCde !== null ? String(prevIdOrdenCde).trim() : "";
 
       const tieneFechaRecibido = fechaRecibidoAsu && String(fechaRecibidoAsu).trim() !== "";
       const esRecibido = recibidoEnDeposito !== undefined ? (recibidoEnDeposito ? 1 : 0) : (tieneFechaRecibido ? 1 : null);
       const fechaRecibidoVal = tieneFechaRecibido ? String(fechaRecibidoAsu).trim() : null;
+      const fechaEntregadaAsuVal =
+        fechaEntregadaAsu !== undefined && fechaEntregadaAsu !== null
+          ? String(fechaEntregadaAsu).trim() || null
+          : null;
+      const fechaVentaVal =
+        fechaVenta !== undefined && fechaVenta !== null
+          ? String(fechaVenta).trim() || null
+          : null;
 
-      // Si se vinculó ASU con CDE, persistir el cruce
-      if (idOrdenAsu && idOrdenCde) {
-        await dbSaveSatiCrossMatch(idOrdenAsu, idOrdenCde).catch(() => {});
+      // Si se solicitó desvincular o se vació explícitamente la orden CDE vinculada, limpiar cruces anteriores
+      if (targetAsuId && (clearCrossMatch || (cleanPrevCdeId && !cleanCdeId))) {
+        await pool.query(
+          "DELETE FROM sati_cross_matches WHERE id_orden_asu = ?",
+          [targetAsuId]
+        ).catch(() => {});
       }
 
-      if (idOrdenCde) {
+      // Si se vinculó ASU con CDE, persistir el cruce 1-a-1
+      if (targetAsuId && cleanCdeId) {
+        await dbSaveSatiCrossMatch(targetAsuId, cleanCdeId).catch(() => {});
+      }
+
+      if (cleanCdeId) {
         await pool.query(
           `UPDATE recepcion_cde_tickets
            SET fecha_ingreso = COALESCE(NULLIF(?, ''), fecha_ingreso),
@@ -1164,23 +1188,37 @@ export async function POST(req: NextRequest) {
                recibido_en_deposito = COALESCE(?, recibido_en_deposito),
                fecha_recibido_deposito = COALESCE(?, fecha_recibido_deposito)
            WHERE id_orden = ?`,
-          [fechaIngresoCde || null, fechaDespachoCde || null, esRecibido, fechaRecibidoVal, idOrdenCde]
+          [fechaIngresoCde || null, fechaDespachoCde || null, esRecibido, fechaRecibidoVal, cleanCdeId]
         ).catch(() => {});
       }
 
-      if (idOrdenAsu) {
+      if (targetAsuId) {
+        const asuFechaEntregada =
+          fechaEntregadaAsuVal !== null
+            ? fechaEntregadaAsuVal
+            : (fechaDespachoCde && String(fechaDespachoCde).trim() !== "" ? String(fechaDespachoCde).trim() : null);
+
         await pool.query(
           `UPDATE recepcion_tickets
            SET fecha_ingreso = COALESCE(NULLIF(?, ''), fecha_ingreso),
+               fecha_venta = CASE WHEN ? THEN ? ELSE fecha_venta END,
                fecha_entregada = COALESCE(NULLIF(?, ''), fecha_entregada),
                recibido_en_deposito = COALESCE(?, recibido_en_deposito),
                fecha_recibido_deposito = COALESCE(?, fecha_recibido_deposito)
            WHERE id_orden = ?`,
-          [fechaIngresoAsu || null, fechaDespachoCde || null, esRecibido, fechaRecibidoVal, idOrdenAsu]
+          [
+            fechaIngresoAsu || null,
+            fechaVenta !== undefined ? 1 : 0,
+            fechaVentaVal,
+            asuFechaEntregada,
+            esRecibido,
+            fechaRecibidoVal,
+            targetAsuId,
+          ]
         ).catch(() => {});
       }
 
-      if (idOrden && idOrden !== idOrdenCde && idOrden !== idOrdenAsu) {
+      if (idOrden && String(idOrden).trim() !== cleanCdeId && String(idOrden).trim() !== targetAsuId) {
         await pool.query(
           `UPDATE recepcion_cde_tickets
            SET fecha_ingreso = COALESCE(NULLIF(?, ''), fecha_ingreso),
@@ -1188,17 +1226,26 @@ export async function POST(req: NextRequest) {
                recibido_en_deposito = COALESCE(?, recibido_en_deposito),
                fecha_recibido_deposito = COALESCE(?, fecha_recibido_deposito)
            WHERE id_orden = ?`,
-          [fechaIngresoCde || null, fechaDespachoCde || null, esRecibido, fechaRecibidoVal, idOrden]
+          [fechaIngresoCde || null, fechaDespachoCde || null, esRecibido, fechaRecibidoVal, String(idOrden).trim()]
         ).catch(() => {});
 
         await pool.query(
           `UPDATE recepcion_tickets
            SET fecha_ingreso = COALESCE(NULLIF(?, ''), fecha_ingreso),
+               fecha_venta = CASE WHEN ? THEN ? ELSE fecha_venta END,
                fecha_entregada = COALESCE(NULLIF(?, ''), fecha_entregada),
                recibido_en_deposito = COALESCE(?, recibido_en_deposito),
                fecha_recibido_deposito = COALESCE(?, fecha_recibido_deposito)
            WHERE id_orden = ?`,
-          [fechaIngresoAsu || null, fechaDespachoCde || null, esRecibido, fechaRecibidoVal, idOrden]
+          [
+            fechaIngresoAsu || null,
+            fechaVenta !== undefined ? 1 : 0,
+            fechaVentaVal,
+            fechaEntregadaAsuVal || fechaDespachoCde || null,
+            esRecibido,
+            fechaRecibidoVal,
+            String(idOrden).trim(),
+          ]
         ).catch(() => {});
       }
 

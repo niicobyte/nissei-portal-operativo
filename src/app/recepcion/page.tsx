@@ -46,6 +46,9 @@ import {
   MapPin,
   ChevronDown,
   Cable,
+  Edit3,
+  Link2,
+  Unlink,
 } from "lucide-react";
 import {
   UbicacionCascadaSelector,
@@ -91,6 +94,7 @@ import {
   toggleCheckinDeposito,
   saveSatiTicketOverride,
   saveSatiCrossMatchLocal,
+  removeSatiCrossMatchLocal,
   isTicketDanesa,
   isEstadoInternoNoCliente,
   parseFechaDMY,
@@ -776,6 +780,17 @@ export default function RecepcionDashboardPage() {
   const [modalTecnico, setModalTecnico] = useState<string>("");
   const [savedTecnicos, setSavedTecnicos] = useState<string[]>([]);
   const [newTecnicoInput, setNewTecnicoInput] = useState<string>("");
+  const [isEditingCrossModal, setIsEditingCrossModal] = useState(false);
+  const [isSavingCrossEdits, setIsSavingCrossEdits] = useState(false);
+  const [crossEditForm, setCrossEditForm] = useState({
+    idOrdenCde: "",
+    fechaIngresoAsu: "",
+    fechaVenta: "",
+    fechaIngresoCde: "",
+    fechaDespachoCde: "",
+    fechaRecibidoAsu: "",
+    fechaEntregadaAsu: "",
+  });
   const [isSavingDetails, setIsSavingDetails] = useState(false);
   const modalTextareaRef = useRef<HTMLTextAreaElement>(null);
   const draftHydratedRef = useRef(false);
@@ -1003,6 +1018,23 @@ export default function RecepcionDashboardPage() {
     return trimmed.split(/,\s*/).map((s) => s.trim()).filter(Boolean);
   };
 
+  const syncCrossEditFormFromTicket = (ticket: RecepcionTicket) => {
+    const isDeliveredTicket = (ticket.estado || "").trim().toLowerCase() === "entregada";
+    const deliveredDate =
+      isDeliveredTicket || (ticket.fechaEntregada && ticket.fechaEntregada !== ticket.fechaDespachoCde)
+        ? ticket.fechaEntregada || ""
+        : "";
+    setCrossEditForm({
+      idOrdenCde: ticket.idOrdenCde || "",
+      fechaIngresoAsu: ticket.fechaIngreso || "",
+      fechaVenta: ticket.fechaVenta || "",
+      fechaIngresoCde: ticket.fechaIngresoCde || "",
+      fechaDespachoCde: ticket.fechaDespachoCde || "",
+      fechaRecibidoAsu: ticket.fechaRecibidoDeposito || "",
+      fechaEntregadaAsu: deliveredDate,
+    });
+  };
+
   useEffect(() => {
     if (selectedTicket) {
       const isNewTicketOpened = prevOpenTicketIdRef.current !== selectedTicket.idOrden;
@@ -1027,6 +1059,8 @@ export default function RecepcionDashboardPage() {
         );
         if (isNewTicketOpened) {
           setNewTecnicoInput("");
+          setIsEditingCrossModal(false);
+          syncCrossEditFormFromTicket(selectedTicket);
         }
         pendingModalDraftRef.current = null;
         return;
@@ -1049,14 +1083,17 @@ export default function RecepcionDashboardPage() {
       setModalAccessoriesList(parseAccesoriosString(accRaw));
       setModalUbicacion(selectedTicket.ubicacion || extractUbicacionFromText(rawMsg));
       setModalTecnico(selectedTicket.tecnico || "");
+      syncCrossEditFormFromTicket(selectedTicket);
       if (isNewTicketOpened) {
         setModalNewAccessory("");
         setIsAddingQuickShortcut(false);
         setNewQuickShortcutText("");
         setNewTecnicoInput("");
+        setIsEditingCrossModal(false);
       }
     } else {
       prevOpenTicketIdRef.current = null;
+      setIsEditingCrossModal(false);
     }
   }, [selectedTicket]);
 
@@ -1669,6 +1706,149 @@ export default function RecepcionDashboardPage() {
     } catch (err) {
       console.error("Error al actualizar técnico:", err);
       showToast(`👨‍🔧 Técnico actualizado localmente para la orden #${idOrden}.`);
+    }
+  };
+
+  // Guardar cruce manual ASU <-> CDE y fechas editadas manualmente desde el modal de Recepción
+  const handleGuardarCruceYFechas = async () => {
+    if (!selectedTicket || isSavingCrossEdits) return;
+    setIsSavingCrossEdits(true);
+    try {
+      const cleanAsuId = selectedTicket.idOrden.trim();
+      const prevCdeId = (selectedTicket.idOrdenCde || "").trim();
+      const cleanCdeId = crossEditForm.idOrdenCde.replace(/[^0-9]/g, "").trim();
+      const cleanIngAsu = crossEditForm.fechaIngresoAsu.trim();
+      const cleanVenta = crossEditForm.fechaVenta.trim();
+      const cleanIngCde = crossEditForm.fechaIngresoCde.trim();
+      const cleanDespCde = crossEditForm.fechaDespachoCde.trim();
+      const cleanRecAsu = crossEditForm.fechaRecibidoAsu.trim();
+      const cleanEntAsu = crossEditForm.fechaEntregadaAsu.trim();
+
+      if (prevCdeId && (!cleanCdeId || cleanCdeId !== prevCdeId)) {
+        removeSatiCrossMatchLocal(cleanAsuId, prevCdeId);
+      }
+      if (cleanCdeId) {
+        saveSatiCrossMatchLocal(cleanAsuId, cleanCdeId);
+      }
+
+      saveSatiTicketOverride(cleanAsuId, {
+        idOrdenAsu: cleanAsuId,
+        idOrdenCde: cleanCdeId,
+        fechaIngresoAsu: cleanIngAsu,
+        fechaVenta: cleanVenta,
+        fechaIngresoCde: cleanIngCde,
+        fechaDespachoCde: cleanDespCde,
+        fechaRecibidoAsu: cleanRecAsu,
+        fechaEntregadaAsu: cleanEntAsu,
+      });
+
+      if (cleanRecAsu) {
+        toggleCheckinDeposito(
+          cleanAsuId,
+          {
+            idOrden: cleanAsuId,
+            idOrdenAsu: cleanAsuId,
+            idOrdenCde: cleanCdeId || undefined,
+          },
+          true,
+          cleanRecAsu
+        );
+      }
+
+      await fetch("/api/db", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "UPDATE_SATI_TICKET",
+          idOrden: cleanAsuId,
+          idOrdenAsu: cleanAsuId,
+          idOrdenCde: cleanCdeId,
+          prevIdOrdenCde: prevCdeId,
+          clearCrossMatch: !cleanCdeId && Boolean(prevCdeId),
+          fechaIngresoAsu: cleanIngAsu,
+          fechaVenta: cleanVenta,
+          fechaIngresoCde: cleanIngCde,
+          fechaDespachoCde: cleanDespCde,
+          fechaRecibidoAsu: cleanRecAsu,
+          fechaEntregadaAsu: cleanEntAsu,
+          recibidoEnDeposito: cleanRecAsu ? true : undefined,
+        }),
+      }).catch((err) => console.warn("[MySQL Update Cruce/Fechas Warning]", err));
+
+      const baseAsu = getStoredTickets();
+      const cdeTickets = getStoredCdeTickets();
+      const checkins = getStoredCdeCheckins();
+      const overrides = getStoredSatiOverrides();
+      const cross = getStoredSatiCrossMatches();
+      const enriched = crossMatchAsuWithCde(baseAsu, cdeTickets, checkins, overrides, cross);
+      setTickets(enriched);
+      const updatedSelected = enriched.find((t) => t.idOrden === cleanAsuId);
+      if (updatedSelected) {
+        setSelectedTicket(updatedSelected);
+      }
+
+      setIsEditingCrossModal(false);
+      showToast(
+        cleanCdeId
+          ? `🔗 Cruce #${cleanAsuId} ↔ CDE #${cleanCdeId} y fechas guardados en MySQL.`
+          : `📅 Fechas y vínculo de la orden #${cleanAsuId} actualizados en MySQL.`
+      );
+    } catch (err) {
+      console.error("Error guardando cruce y fechas:", err);
+      showToast("Error al guardar los cambios de cruce y fechas.");
+    } finally {
+      setIsSavingCrossEdits(false);
+    }
+  };
+
+  const handleDesvincularCruceManual = async () => {
+    if (!selectedTicket || isSavingCrossEdits) return;
+    const cleanAsuId = selectedTicket.idOrden.trim();
+    const prevCdeId = (selectedTicket.idOrdenCde || crossEditForm.idOrdenCde || "").trim();
+    if (!prevCdeId) return;
+
+    setIsSavingCrossEdits(true);
+    try {
+      removeSatiCrossMatchLocal(cleanAsuId, prevCdeId);
+      saveSatiTicketOverride(cleanAsuId, {
+        idOrdenAsu: cleanAsuId,
+        idOrdenCde: "",
+        fechaIngresoCde: "",
+        fechaDespachoCde: "",
+      });
+      setCrossEditForm((prev) => ({
+        ...prev,
+        idOrdenCde: "",
+        fechaIngresoCde: "",
+        fechaDespachoCde: "",
+      }));
+
+      await fetch("/api/db", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "UNLINK_CROSS_MATCH",
+          idOrdenAsu: cleanAsuId,
+          idOrdenCde: prevCdeId,
+        }),
+      }).catch(() => {});
+
+      const baseAsu = getStoredTickets();
+      const cdeTickets = getStoredCdeTickets();
+      const checkins = getStoredCdeCheckins();
+      const overrides = getStoredSatiOverrides();
+      const cross = getStoredSatiCrossMatches();
+      const enriched = crossMatchAsuWithCde(baseAsu, cdeTickets, checkins, overrides, cross);
+      setTickets(enriched);
+      const updatedSelected = enriched.find((t) => t.idOrden === cleanAsuId);
+      if (updatedSelected) {
+        setSelectedTicket(updatedSelected);
+      }
+      showToast(`🔗 Cruce con CDE #${prevCdeId} desvinculado de la orden #${cleanAsuId}.`);
+    } catch {
+      showToast("Error al desvincular el cruce.");
+    } finally {
+      setIsSavingCrossEdits(false);
     }
   };
 
@@ -4228,6 +4408,19 @@ ${dictamen.accText}`;
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0 ml-auto sm:ml-0">
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingCrossModal((prev) => !prev)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-heading font-extrabold border-2 border-black shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer ${
+                      isEditingCrossModal
+                        ? "bg-black text-[#FFD23F]"
+                        : "bg-[#FFD23F] hover:bg-yellow-400 text-black"
+                    }`}
+                    title="Editar manualmente el número de orden CDE vinculado y las fechas de ingreso/despacho/entrega"
+                  >
+                    <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden xs:inline">Editar Cruce / Fechas</span>
+                  </button>
                   {getStatusBadge(selectedTicket.estado)}
                   <button
                     onClick={() => setSelectedTicket(null)}
@@ -4285,6 +4478,10 @@ ${dictamen.accText}`;
                     <strong className="text-black font-mono text-xs truncate block font-bold" title={`Ingreso CDE: ${selectedTicket.fechaIngresoCde}`}>
                       Ing CDE: {selectedTicket.fechaIngresoCde}
                     </strong>
+                  ) : selectedTicket.idOrdenCde ? (
+                    <span className="text-neutral-700 font-mono text-xs italic block truncate">
+                      Pendiente CDE
+                    </span>
                   ) : (
                     <span className="text-neutral-600 text-xs italic block truncate">Local ASU</span>
                   )}
@@ -4316,6 +4513,187 @@ ${dictamen.accText}`;
                   )}
                 </div>
               </div>
+
+              {/* Panel Colapsable de Edición Manual de Cruce ASU <-> CDE y Fechas */}
+              {isEditingCrossModal && (
+                <div className="p-3.5 bg-[#FAF6EE] border-2 border-black rounded-xl space-y-3 shadow-[3px_3px_0px_#000] text-xs animate-in fade-in">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b-2 border-black">
+                    <span className="font-heading font-extrabold text-black flex items-center gap-1.5">
+                      <Link2 className="w-4 h-4 text-black shrink-0" />
+                      <span>Edición Manual de Cruce SATI (ASU ↔ CDE) y Fechas</span>
+                    </span>
+                    <span className="text-[10px] text-neutral-700 font-mono font-bold">
+                      Se guarda en MySQL y sobrescribe cruces automáticos
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 xs:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    <div className="xs:col-span-2 lg:col-span-2">
+                      <label className="block text-[11px] font-heading font-bold text-black mb-1">
+                        Nº Orden CDE (Cruce Manual):
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={crossEditForm.idOrdenCde}
+                          onChange={(e) =>
+                            setCrossEditForm((prev) => ({
+                              ...prev,
+                              idOrdenCde: e.target.value,
+                            }))
+                          }
+                          placeholder="Ej: 131567 (dejar vacío si no tiene cruce CDE)"
+                          className="w-full px-2.5 py-1.5 rounded-lg border-2 border-black bg-white text-xs font-mono font-bold focus:outline-none shadow-[1px_1px_0px_#000] text-black"
+                        />
+                        {(selectedTicket.idOrdenCde || crossEditForm.idOrdenCde.trim()) && (
+                          <button
+                            type="button"
+                            onClick={handleDesvincularCruceManual}
+                            disabled={isSavingCrossEdits}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FFFDF9] hover:bg-[#E76F51] hover:text-white text-[#E76F51] border-2 border-black text-[11px] font-heading font-extrabold shadow-[1px_1px_0px_#000] transition-all cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
+                            title="Quitar cruce con orden CDE"
+                          >
+                            <Unlink className="w-3.5 h-3.5 shrink-0" />
+                            <span>Quitar cruce</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-heading font-bold text-black mb-1">
+                        Fecha de Ingreso ASU:
+                      </label>
+                      <input
+                        type="text"
+                        value={crossEditForm.fechaIngresoAsu}
+                        onChange={(e) =>
+                          setCrossEditForm((prev) => ({
+                            ...prev,
+                            fechaIngresoAsu: e.target.value,
+                          }))
+                        }
+                        placeholder="DD/MM/AAAA HH:mm"
+                        className="w-full px-2.5 py-1.5 rounded-lg border-2 border-black bg-white text-xs font-mono font-bold focus:outline-none shadow-[1px_1px_0px_#000] text-black"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-heading font-bold text-black mb-1">
+                        Fecha de Venta:
+                      </label>
+                      <input
+                        type="text"
+                        value={crossEditForm.fechaVenta}
+                        onChange={(e) =>
+                          setCrossEditForm((prev) => ({
+                            ...prev,
+                            fechaVenta: e.target.value,
+                          }))
+                        }
+                        placeholder="DD/MM/AAAA"
+                        className="w-full px-2.5 py-1.5 rounded-lg border-2 border-black bg-white text-xs font-mono font-bold focus:outline-none shadow-[1px_1px_0px_#000] text-black"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-heading font-bold text-black mb-1">
+                        Fecha de Ingreso CDE:
+                      </label>
+                      <input
+                        type="text"
+                        value={crossEditForm.fechaIngresoCde}
+                        onChange={(e) =>
+                          setCrossEditForm((prev) => ({
+                            ...prev,
+                            fechaIngresoCde: e.target.value,
+                          }))
+                        }
+                        placeholder="DD/MM/AAAA HH:mm (vacío si Pendiente CDE)"
+                        className="w-full px-2.5 py-1.5 rounded-lg border-2 border-black bg-white text-xs font-mono font-bold focus:outline-none shadow-[1px_1px_0px_#000] text-black"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-heading font-bold text-black mb-1">
+                        Fecha de Despacho CDE:
+                      </label>
+                      <input
+                        type="text"
+                        value={crossEditForm.fechaDespachoCde}
+                        onChange={(e) =>
+                          setCrossEditForm((prev) => ({
+                            ...prev,
+                            fechaDespachoCde: e.target.value,
+                          }))
+                        }
+                        placeholder="DD/MM/AAAA HH:mm"
+                        className="w-full px-2.5 py-1.5 rounded-lg border-2 border-black bg-white text-xs font-mono font-bold focus:outline-none shadow-[1px_1px_0px_#000] text-black"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-heading font-bold text-black mb-1">
+                        Fecha de Recibido Sucursal:
+                      </label>
+                      <input
+                        type="text"
+                        value={crossEditForm.fechaRecibidoAsu}
+                        onChange={(e) =>
+                          setCrossEditForm((prev) => ({
+                            ...prev,
+                            fechaRecibidoAsu: e.target.value,
+                          }))
+                        }
+                        placeholder="DD/MM/AAAA HH:mm"
+                        className="w-full px-2.5 py-1.5 rounded-lg border-2 border-black bg-white text-xs font-mono font-bold focus:outline-none shadow-[1px_1px_0px_#000] text-black"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-heading font-bold text-black mb-1">
+                        Fecha de Entrega al Cliente:
+                      </label>
+                      <input
+                        type="text"
+                        value={crossEditForm.fechaEntregadaAsu}
+                        onChange={(e) =>
+                          setCrossEditForm((prev) => ({
+                            ...prev,
+                            fechaEntregadaAsu: e.target.value,
+                          }))
+                        }
+                        placeholder="DD/MM/AAAA HH:mm"
+                        className="w-full px-2.5 py-1.5 rounded-lg border-2 border-black bg-white text-xs font-mono font-bold focus:outline-none shadow-[1px_1px_0px_#000] text-black"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-2 border-t-2 border-black">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        syncCrossEditFormFromTicket(selectedTicket);
+                        setIsEditingCrossModal(false);
+                      }}
+                      className="px-3.5 py-1.5 rounded-lg border-2 border-black bg-white hover:bg-neutral-100 text-black text-xs font-heading font-extrabold cursor-pointer shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleGuardarCruceYFechas}
+                      disabled={isSavingCrossEdits}
+                      className="px-3.5 py-1.5 rounded-lg bg-[#2A9D8F] hover:bg-emerald-600 text-white text-xs font-heading font-extrabold border-2 border-black transition-all shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Check className="w-3.5 h-3.5 stroke-[3]" />
+                      <span>
+                        {isSavingCrossEdits ? "Guardando en MySQL..." : "Guardar Cruce y Fechas"}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Cuerpo Principal en 2 Filas Horizontales Sincronizadas */}
               <div className="space-y-3 text-xs">

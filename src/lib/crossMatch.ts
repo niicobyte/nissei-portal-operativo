@@ -484,7 +484,7 @@ function isOrderPairCoherentMeta(
 ): boolean {
   const {
     maxPreIngresoDays = 7,
-    maxPreDespachoDays = 1,
+    maxPreDespachoDays = 0,
     maxPostEntregaDays = 3,
   } = options;
 
@@ -938,10 +938,9 @@ export function crossMatchAsuWithCde(
   manualCrossMatches: Array<{ idOrdenAsu: string; idOrdenCde: string }> = []
 ): RecepcionTicket[] {
   if (!asuTickets || asuTickets.length === 0) return [];
-  if (!cdeTickets || cdeTickets.length === 0) return asuTickets;
 
   // Filtrar estrictamente solo órdenes de CDE (>= 100000)
-  const realCdeTickets = cdeTickets.filter((c) => {
+  const realCdeTickets = (cdeTickets || []).filter((c) => {
     const num = parseInt(c.idOrden, 10);
     return isNaN(num) || num >= 100000;
   });
@@ -960,6 +959,20 @@ export function crossMatchAsuWithCde(
     });
   }
 
+  const findOverrideForAsu = (idOrden: string) => {
+    if (!overrides || typeof overrides !== "object") return null;
+    const cleanId = String(idOrden || "").trim();
+    if (!cleanId) return null;
+    if (overrides[cleanId]) return overrides[cleanId];
+    const asuKey = `ASU_${cleanId}`;
+    if (overrides[asuKey]) return overrides[asuKey];
+    const prefix = `ASU_${cleanId}_`;
+    for (const [k, val] of Object.entries(overrides)) {
+      if (k.startsWith(prefix) && val) return val;
+    }
+    return null;
+  };
+
   // 1. Cruce CDE -> ASU idéntico a buildUnifiedSatiList (para garantizar 100% paridad con /recepcion/cde)
   const enrichedCde = crossMatchCdeWithAsu(realCdeTickets, asuTickets);
   const cdeByAsuId = new Map<string, RecepcionCdeTicket>();
@@ -970,7 +983,11 @@ export function crossMatchAsuWithCde(
       c.matchReason = "Cruce Manual Confirmado";
       cdeByAsuId.set(manualAsuId, c);
     } else if (c.idOrdenAsu) {
-      cdeByAsuId.set(c.idOrdenAsu.trim(), c);
+      const cleanAsuId = c.idOrdenAsu.trim();
+      const boundManualCde = manualAsuToCde.get(cleanAsuId);
+      if (!boundManualCde || boundManualCde === c.idOrden.trim()) {
+        cdeByAsuId.set(cleanAsuId, c);
+      }
     }
   });
 
@@ -1018,53 +1035,59 @@ export function crossMatchAsuWithCde(
   const matchedCdeIds = new Set<string>();
 
   return asuTickets.map((asu) => {
+    const cleanAsuId = (asu.idOrden || "").trim();
+    const ov = findOverrideForAsu(cleanAsuId);
     const asuSerial = normalizeSerial(asu.serial);
     let match: RecepcionCdeTicket | null = null;
     let matchReason = "";
+    let isManualBound = false;
 
-    // 0. Cruce Manual prioritario (descarta enlaces históricamente imposibles por fechas invertidas)
-    const manualCdeId = manualAsuToCde.get(asu.idOrden);
-    if (manualCdeId && cdeById.has(manualCdeId)) {
-      const manualCand = cdeById.get(manualCdeId)!;
-      if (
-        !matchedCdeIds.has(manualCand.idOrden) &&
-        isOrderPairChronologicallyCoherent(asu, manualCand, {
-          maxPreIngresoDays: 14,
-          maxPreDespachoDays: 7,
-          maxPostEntregaDays: 7,
-        })
-      ) {
-        match = manualCand;
-        matchReason = "Cruce Manual Confirmado";
-      }
-    }
+    const effectiveAsuForChrono: RecepcionTicket =
+      ov?.fechaIngresoAsu || ov?.fechaEntregadaAsu
+        ? {
+            ...asu,
+            fechaIngreso: ov.fechaIngresoAsu || asu.fechaIngreso,
+            fechaEntregada:
+              ov.fechaEntregadaAsu !== undefined ? ov.fechaEntregadaAsu : asu.fechaEntregada,
+          }
+        : asu;
 
-    // 0.1 Overrides guardados
-    if (!match && overrides) {
-      const ov = overrides[asu.idOrden] || overrides[`ASU_${asu.idOrden}`];
-      if (ov?.idOrdenCde && cdeById.has(ov.idOrdenCde.trim())) {
-        const ovCand = cdeById.get(ov.idOrdenCde.trim())!;
-        if (
-          !matchedCdeIds.has(ovCand.idOrden) &&
-          isOrderPairChronologicallyCoherent(asu, ovCand, {
-            maxPreIngresoDays: 14,
-            maxPreDespachoDays: 7,
-            maxPostEntregaDays: 7,
-          })
-        ) {
-          match = ovCand;
-          matchReason = "Override Guardado";
-        }
+    // 0. Cruce Manual / Override prioritario (respeta exactamente el cruce elegido por el usuario, incluso si la orden CDE aún está Pendiente)
+    const manualCdeId =
+      manualAsuToCde.get(cleanAsuId) ||
+      (ov?.idOrdenCde ? String(ov.idOrdenCde).trim() : "");
+    if (manualCdeId) {
+      isManualBound = true;
+      matchedCdeIds.add(manualCdeId);
+      if (cdeById.has(manualCdeId)) {
+        match = cdeById.get(manualCdeId)!;
+      } else {
+        match = {
+          idOrden: manualCdeId,
+          codigoProducto: asu.codigoProducto || "",
+          cliente: asu.cliente,
+          mensaje: "",
+          fechaIngreso: "",
+          fechaEntregada: "",
+          estado: "En Asignacion",
+          tipoComponente: asu.tipoComponente || "",
+          modelo: asu.modelo || "",
+          marca: asu.marca || "",
+          serial: asu.serial || "",
+          esDanesa: isTicketDanesa(asu.cliente),
+          matchReason: "Cruce Manual Confirmado",
+        };
       }
+      matchReason = "Cruce Manual Confirmado";
     }
 
     // 0.2 Emparejamiento unificado de SATI CDE (100% de coherencia idéntica con /recepcion/cde)
-    if (!match) {
-      const cdeCand = cdeByAsuId.get(asu.idOrden);
+    if (!match && !isManualBound) {
+      const cdeCand = cdeByAsuId.get(cleanAsuId);
       if (
         cdeCand &&
         !matchedCdeIds.has(cdeCand.idOrden) &&
-        isOrderPairChronologicallyCoherent(asu, cdeCand)
+        isOrderPairChronologicallyCoherent(effectiveAsuForChrono, cdeCand)
       ) {
         match = cdeCand;
         matchReason = cdeCand.matchReason || "Cruce SATI CDE";
@@ -1072,9 +1095,9 @@ export function crossMatchAsuWithCde(
     }
 
     // CRITERIO 1: Serial Físico exacto (prioriza el envío CDE cronológicamente más cercano a esta orden ASU)
-    if (!match && asuSerial && cdeBySerial.has(asuSerial)) {
+    if (!match && !isManualBound && asuSerial && cdeBySerial.has(asuSerial)) {
       const hit = pickBestChronologicalCandidate(
-        asu,
+        effectiveAsuForChrono,
         cdeBySerial.get(asuSerial)!,
         matchedCdeIds,
         true
@@ -1086,13 +1109,13 @@ export function crossMatchAsuWithCde(
     }
 
     // CRITERIO 2: Referencia directa de ID de orden en Mensaje de ASU o CDE
-    if (!match && asu.mensaje) {
+    if (!match && !isManualBound && asu.mensaje) {
       const ids = extractOrderIds(asu.mensaje);
       for (const id of ids) {
         if (parseInt(id, 10) < 10000) continue;
         if (cdeById.has(id)) {
           const cand = cdeById.get(id)!;
-          if (!matchedCdeIds.has(cand.idOrden) && isOrderPairChronologicallyCoherent(asu, cand)) {
+          if (!matchedCdeIds.has(cand.idOrden) && isOrderPairChronologicallyCoherent(effectiveAsuForChrono, cand)) {
             match = cand;
             matchReason = `Ref. en Mensaje (#${id})`;
             break;
@@ -1101,10 +1124,10 @@ export function crossMatchAsuWithCde(
       }
     }
 
-    if (!match && asu.idOrden && cdeMentioningId.has(asu.idOrden.trim())) {
+    if (!match && !isManualBound && cleanAsuId && cdeMentioningId.has(cleanAsuId)) {
       const hit = pickBestChronologicalCandidate(
-        asu,
-        cdeMentioningId.get(asu.idOrden.trim())!,
+        effectiveAsuForChrono,
+        cdeMentioningId.get(cleanAsuId)!,
         matchedCdeIds,
         true
       );
@@ -1115,9 +1138,9 @@ export function crossMatchAsuWithCde(
     }
 
     // CRITERIO 3: Serial mencionado en el Informe/Mensaje de cualquiera de los dos lados (lookup O(1) indexado)
-    if (!match) {
+    if (!match && !isManualBound) {
       const hit = findSerialMentionMatch(
-        asu,
+        effectiveAsuForChrono,
         asuSerial,
         cdeBySerial,
         cdeMentioningSerial,
@@ -1131,8 +1154,8 @@ export function crossMatchAsuWithCde(
     }
 
     // CRITERIO 4: Mismo Cliente Particular + Equipo/Código (prueba directo y luego prefijo "(JC)")
-    if (!match && !isTicketDanesa(asu.cliente)) {
-      const hit = findBestClientEquipMatch(buildIndexedCand(asu), cdeByBaseClient, true);
+    if (!match && !isManualBound && !isTicketDanesa(asu.cliente)) {
+      const hit = findBestClientEquipMatch(buildIndexedCand(effectiveAsuForChrono), cdeByBaseClient, true);
       if (hit) {
         match = hit.entry.item;
         matchReason = hit.viaJcFallback ? "Cliente (JC) & Equipo" : "Match: Cliente & Equipo";
@@ -1140,14 +1163,17 @@ export function crossMatchAsuWithCde(
     }
 
     // CRITERIO 5: Mismo Código + Modelo compatible SOLO si cliente es Danesa SA
-    if (!match && isTicketDanesa(asu.cliente)) {
-      const hit = findBestDanesaMatch(buildIndexedCand(asu), cdeByCodigoDanesa, 30, true);
+    if (!match && !isManualBound && isTicketDanesa(asu.cliente)) {
+      const hit = findBestDanesaMatch(buildIndexedCand(effectiveAsuForChrono), cdeByCodigoDanesa, 30, true);
       if (hit) {
         match = hit.item;
         matchReason = "Danesa SA (Código & Modelo)";
       }
     }
 
+    const finalFechaIngreso = ov?.fechaIngresoAsu || asu.fechaIngreso || "";
+    const finalFechaVenta =
+      ov?.fechaVenta !== undefined ? (ov.fechaVenta || undefined) : asu.fechaVenta;
     const esEntregadaAsu = (asu.estado || "").toLowerCase().includes("entregada");
 
     // Verificar si ya fue confirmado en depósito (Checkin)
@@ -1157,32 +1183,54 @@ export function crossMatchAsuWithCde(
         (checkins[asu.idOrden] ||
           (!esEntregadaAsu && match && (checkins[match.idOrden] || checkins[match.rowKey || ""])))) ||
       null;
+    const hasManualRecibido = Boolean(ov?.fechaRecibidoAsu && String(ov.fechaRecibidoAsu).trim() !== "");
     const isRecibido =
       !esEntregadaAsu &&
-      Boolean(asu.recibidoEnDeposito || (checkinInfo && checkinInfo.recibido));
+      Boolean(hasManualRecibido || asu.recibidoEnDeposito || (checkinInfo && checkinInfo.recibido));
     const fechaRecibido = esEntregadaAsu
-      ? asu.fechaRecibidoDeposito || ""
-      : checkinInfo?.fecha || asu.fechaRecibidoDeposito || (match && match.fechaRecibidoDeposito) || "";
+      ? (ov?.fechaRecibidoAsu || asu.fechaRecibidoDeposito || "")
+      : (
+          ov?.fechaRecibidoAsu ||
+          checkinInfo?.fecha ||
+          asu.fechaRecibidoDeposito ||
+          (match && match.fechaRecibidoDeposito) ||
+          ""
+        );
 
     // Saneamiento de fechas de entrega incoherentes (fechas anteriores a la fecha de ingreso en ASU)
+    const rawEntregadaAsu =
+      ov?.fechaEntregadaAsu !== undefined ? (ov.fechaEntregadaAsu || undefined) : asu.fechaEntregada;
     const tieneFechaEntregaIncoherente = Boolean(
-      asu.fechaEntregada && !isDespachoCoherente(asu.fechaIngreso, asu.fechaEntregada)
+      rawEntregadaAsu && !isDespachoCoherente(finalFechaIngreso, rawEntregadaAsu)
     );
-    const fechaEntregadaLimpia = tieneFechaEntregaIncoherente ? undefined : asu.fechaEntregada;
+    const fechaEntregadaLimpia = tieneFechaEntregaIncoherente ? undefined : rawEntregadaAsu;
+
+    const finalFechaIngresoCde =
+      ov?.fechaIngresoCde !== undefined
+        ? (ov.fechaIngresoCde || undefined)
+        : (match?.fechaIngreso || undefined);
+
+    const hasManualDespachoOverride = ov?.fechaDespachoCde !== undefined;
+    const resolvedDespachoCde = hasManualDespachoOverride
+      ? (ov.fechaDespachoCde || undefined)
+      : (match && isFechaValida(match.fechaEntregada) && isDespachoCoherente(finalFechaIngreso, match.fechaEntregada)
+          ? match.fechaEntregada
+          : undefined);
+
+    const tieneIngresoValido = Boolean(finalFechaIngresoCde && isFechaValida(finalFechaIngresoCde));
+    const tieneDespachoValido = Boolean(resolvedDespachoCde && isFechaValida(resolvedDespachoCde));
+
+    const enCamino = !isRecibido && !esEntregadaAsu && tieneDespachoValido;
+    const ingresadoEnCde = !isRecibido && !esEntregadaAsu && !tieneDespachoValido && tieneIngresoValido;
+    const dias =
+      tieneDespachoValido && resolvedDespachoCde
+        ? calcularDiasResolucion(finalFechaIngreso, resolvedDespachoCde)
+        : null;
 
     if (match) {
       matchedCdeIds.add(match.idOrden);
       const matchedEntry = cdeEntryById.get(match.idOrden.trim());
       if (matchedEntry) matchedEntry.used = true;
-
-      // Verificación de Despacho e Ingreso en CDE
-      const tieneDespachoValido =
-        isFechaValida(match.fechaEntregada) &&
-        isDespachoCoherente(asu.fechaIngreso, match.fechaEntregada);
-      const tieneIngresoValido = isFechaValida(match.fechaIngreso);
-
-      const enCamino = !isRecibido && !esEntregadaAsu && tieneDespachoValido;
-      const ingresadoEnCde = !isRecibido && !esEntregadaAsu && !tieneDespachoValido && tieneIngresoValido;
 
       // Sincronización oficial del dictamen técnico / mensaje de servicio:
       // Si CDE (laboratorio central) tiene dictamen cargado, CDE tiene prioridad a menos que el usuario lo haya editado manualmente
@@ -1207,10 +1255,10 @@ export function crossMatchAsuWithCde(
       const resolvedManualEdit =
         Boolean(asu.mensajeEditadoManualmente || match.mensajeEditadoManualmente) || undefined;
 
-      const dias = tieneDespachoValido ? calcularDiasResolucion(asu.fechaIngreso, match.fechaEntregada) : null;
-
       return {
         ...asu,
+        fechaIngreso: finalFechaIngreso,
+        fechaVenta: finalFechaVenta,
         mensaje: resolvedMensaje,
         accesorios: resolvedAccesorios,
         ubicacion: resolvedUbicacion,
@@ -1220,13 +1268,16 @@ export function crossMatchAsuWithCde(
         mensajeCde: match.mensaje || undefined,
         idOrdenCde: match.idOrden,
         estadoCde: match.estado,
-        fechaIngresoCde: match.fechaIngreso,
-        fechaDespachoCde: match.fechaEntregada,
-        fechaEntregada: esEntregadaAsu
-          ? fechaEntregadaLimpia
-          : tieneDespachoValido
-          ? match.fechaEntregada
-          : fechaEntregadaLimpia,
+        fechaIngresoCde: finalFechaIngresoCde,
+        fechaDespachoCde: resolvedDespachoCde,
+        fechaEntregada:
+          ov?.fechaEntregadaAsu !== undefined
+            ? fechaEntregadaLimpia
+            : esEntregadaAsu
+            ? fechaEntregadaLimpia
+            : tieneDespachoValido
+            ? resolvedDespachoCde
+            : fechaEntregadaLimpia,
         recibidoEnDeposito: isRecibido,
         fechaRecibidoDeposito: fechaRecibido,
         enCamino,
@@ -1238,11 +1289,26 @@ export function crossMatchAsuWithCde(
 
     return {
       ...asu,
-      fechaEntregada: fechaEntregadaLimpia,
+      fechaIngreso: finalFechaIngreso,
+      fechaVenta: finalFechaVenta,
+      idOrdenCde: undefined,
+      estadoCde: undefined,
+      matchReason: undefined,
+      fechaIngresoCde: finalFechaIngresoCde,
+      fechaDespachoCde: resolvedDespachoCde,
+      fechaEntregada:
+        ov?.fechaEntregadaAsu !== undefined
+          ? fechaEntregadaLimpia
+          : esEntregadaAsu
+          ? fechaEntregadaLimpia
+          : tieneDespachoValido
+          ? resolvedDespachoCde
+          : fechaEntregadaLimpia,
       recibidoEnDeposito: isRecibido,
       fechaRecibidoDeposito: fechaRecibido,
-      enCamino: false,
-      ingresadoEnCde: false,
+      enCamino,
+      ingresadoEnCde,
+      diasResolucion: dias,
     };
   });
 }

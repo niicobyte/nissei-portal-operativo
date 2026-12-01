@@ -951,7 +951,7 @@ export async function dbGetRecepcionTickets(): Promise<RecepcionTicket[]> {
   const pool = getPool();
   const [rows] = await pool.query<mysql.RowDataPacket[]>(
     `SELECT r.*,
-            c.id_orden AS matched_cde_id,
+            m.id_orden_cde AS matched_cde_id,
             c.mensaje AS matched_cde_mensaje,
             c.accesorios AS matched_cde_accesorios,
             c.ubicacion AS matched_cde_ubicacion,
@@ -964,9 +964,15 @@ export async function dbGetRecepcionTickets(): Promise<RecepcionTicket[]> {
      FROM recepcion_tickets r
      LEFT JOIN sati_cross_matches m ON m.id_orden_asu = r.id_orden
      LEFT JOIN recepcion_cde_tickets c ON c.id_orden = m.id_orden_cde
-     ORDER BY CAST(r.id_orden AS UNSIGNED) DESC`
+     ORDER BY CAST(r.id_orden AS UNSIGNED) DESC, m.created_at DESC`
   );
-  return rows.map((r) => {
+  const seenIds = new Set<string>();
+  const result: RecepcionTicket[] = [];
+  for (const r of rows) {
+    const cleanId = String(r.id_orden || "").trim();
+    if (!cleanId || seenIds.has(cleanId)) continue;
+    seenIds.add(cleanId);
+
     const cdeMsg = (r.matched_cde_mensaje || "").trim();
     const asuMsg = (r.mensaje || "").trim();
     const isManualEdit = Boolean(r.mensaje_editado_manualmente || r.matched_cde_manual_edit);
@@ -984,7 +990,7 @@ export async function dbGetRecepcionTickets(): Promise<RecepcionTicket[]> {
     const parsedAcc = !directAcc && String(finalMsg).includes("Accesorios:")
       ? String(finalMsg).split(/Accesorios:/i)[1]?.trim()
       : undefined;
-    return {
+    result.push({
       idOrden: r.id_orden,
       codigoProducto: r.codigo_producto || "",
       cliente: r.cliente,
@@ -1001,6 +1007,7 @@ export async function dbGetRecepcionTickets(): Promise<RecepcionTicket[]> {
       fechaIngresoCde: r.matched_cde_ingreso || undefined,
       fechaDespachoCde: r.matched_cde_despacho || undefined,
       estadoCde: r.matched_cde_estado || undefined,
+      matchReason: r.matched_cde_id ? "Cruce Manual Confirmado" : undefined,
       accesorios: directAcc || parsedAcc,
       ubicacion: directUbicacion,
       tecnico: directTecnico,
@@ -1018,8 +1025,9 @@ export async function dbGetRecepcionTickets(): Promise<RecepcionTicket[]> {
           String(r.estado || "").toLowerCase() === "entregada"),
       recibidoEnDeposito: Boolean(r.recibido_en_deposito),
       fechaRecibidoDeposito: r.fecha_recibido_deposito || undefined,
-    };
-  });
+    });
+  }
+  return result;
 }
 
 export async function dbGetMontajes(): Promise<OrdenMontajeReal[]> {
@@ -1173,11 +1181,17 @@ export async function dbGetSatiCrossMatches(): Promise<SatiCrossMatchRecord[]> {
 export async function dbSaveSatiCrossMatch(idOrdenAsu: string, idOrdenCde: string): Promise<void> {
   await ensureDatabaseInitialized();
   const pool = getPool();
+  const cleanAsu = idOrdenAsu.trim();
+  const cleanCde = idOrdenCde.trim();
+  await pool.query(
+    "DELETE FROM sati_cross_matches WHERE id_orden_asu = ? OR id_orden_cde = ?",
+    [cleanAsu, cleanCde]
+  );
   await pool.query(
     `INSERT INTO sati_cross_matches (id_orden_asu, id_orden_cde)
      VALUES (?, ?)
      ON DUPLICATE KEY UPDATE created_at = CURRENT_TIMESTAMP`,
-    [idOrdenAsu.trim(), idOrdenCde.trim()]
+    [cleanAsu, cleanCde]
   );
 }
 

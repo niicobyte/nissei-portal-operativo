@@ -695,6 +695,8 @@ export interface SatiTicketOverride {
   fechaIngresoCde?: string;
   fechaDespachoCde?: string;
   fechaRecibidoAsu?: string;
+  fechaVenta?: string;
+  fechaEntregadaAsu?: string;
 }
 
 export function getStoredSatiOverrides(): Record<string, SatiTicketOverride> {
