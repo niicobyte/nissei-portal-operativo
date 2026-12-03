@@ -898,14 +898,23 @@ export async function POST(req: NextRequest) {
     // 7. Agregar nueva orden de Montaje de PC
     if (action === "ADD_MONTAJE") {
       const { orden } = body;
+      const extraFacturasJson =
+        Array.isArray(orden?.facturasAdicionales) &&
+        orden.facturasAdicionales.length > 0
+          ? JSON.stringify(orden.facturasAdicionales)
+          : null;
       await pool.query(
         `INSERT INTO ordenes_montaje
-         (id, nro_reg, cliente, fecha_facturacion, fecha_montaje, vendedor, canal, estado,
+         (id, nro_reg, cliente, fecha_facturacion, fecha_montaje, facturas_adicionales_json, vendedor, canal, estado,
           tipo_servicio, cantidad_equipos, tecnico, etapa, progreso, prioridad,
           consumo_estimado, observaciones, componentes_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
+           nro_reg = VALUES(nro_reg),
            cliente = VALUES(cliente),
+           fecha_facturacion = VALUES(fecha_facturacion),
+           fecha_montaje = VALUES(fecha_montaje),
+           facturas_adicionales_json = VALUES(facturas_adicionales_json),
            tecnico = VALUES(tecnico),
            etapa = VALUES(etapa),
            progreso = VALUES(progreso),
@@ -917,6 +926,7 @@ export async function POST(req: NextRequest) {
           orden.cliente,
           orden.fecha_facturacion,
           orden.fecha_montaje,
+          extraFacturasJson,
           orden.vendedor,
           orden.canal,
           orden.estado,
@@ -1004,17 +1014,23 @@ export async function POST(req: NextRequest) {
       if (Array.isArray(ordenes) && ordenes.length > 0) {
         for (const orden of ordenes) {
           if (!orden || !orden.id) continue;
+          const extraFacturasJson =
+            Array.isArray(orden?.facturasAdicionales) &&
+            orden.facturasAdicionales.length > 0
+              ? JSON.stringify(orden.facturasAdicionales)
+              : null;
           await pool.query(
             `INSERT INTO ordenes_montaje
-             (id, nro_reg, cliente, fecha_facturacion, fecha_montaje, vendedor, canal, estado,
+             (id, nro_reg, cliente, fecha_facturacion, fecha_montaje, facturas_adicionales_json, vendedor, canal, estado,
               tipo_servicio, cantidad_equipos, tecnico, etapa, progreso, prioridad,
               consumo_estimado, observaciones, componentes_json)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                nro_reg = VALUES(nro_reg),
                cliente = VALUES(cliente),
                fecha_facturacion = VALUES(fecha_facturacion),
                fecha_montaje = VALUES(fecha_montaje),
+               facturas_adicionales_json = VALUES(facturas_adicionales_json),
                vendedor = VALUES(vendedor),
                canal = VALUES(canal),
                estado = VALUES(estado),
@@ -1033,6 +1049,7 @@ export async function POST(req: NextRequest) {
               String(orden.cliente || "Cliente"),
               String(orden.fecha_facturacion || ""),
               String(orden.fecha_montaje || ""),
+              extraFacturasJson,
               String(orden.vendedor || "Salón CDE"),
               String(orden.canal || "Tienda"),
               String(orden.estado || "En Proceso"),

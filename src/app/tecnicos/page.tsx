@@ -239,7 +239,9 @@ export default function TecnicosDashboardPage() {
         cantidadEquipos: order.cantidadEquipos || 1,
         tecnico: order.tecnico,
         prioridad: order.prioridad,
+        fecha_facturacion: order.fecha_facturacion,
         fecha_montaje: order.fecha_montaje,
+        facturasAdicionales: order.facturasAdicionales,
         componentes: order.componentes || [],
         observaciones: getRealObservaciones(order.observaciones) || undefined,
       });
@@ -454,6 +456,9 @@ export default function TecnicosDashboardPage() {
         !searchTerm ||
         m.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
         m.nro_reg.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (m.facturasAdicionales || []).some((f) =>
+          f.nro_reg.toLowerCase().includes(searchTerm.toLowerCase())
+        ) ||
         m.cliente.toLowerCase().includes(searchTerm.toLowerCase()) ||
         m.vendedor.toLowerCase().includes(searchTerm.toLowerCase()) ||
         (m.tecnico && m.tecnico.toLowerCase().includes(searchTerm.toLowerCase())) ||
@@ -476,8 +481,10 @@ export default function TecnicosDashboardPage() {
 
     // Ordenar por REG. INTERNO de más reciente (mayor número) a más antiguo
     return [...filtered].sort((a, b) => {
-      const regA = parseInt((a.nro_reg || "0").replace(/\D/g, ""), 10) || 0;
-      const regB = parseInt((b.nro_reg || "0").replace(/\D/g, ""), 10) || 0;
+      const regA =
+        parseInt((a.nro_reg || "0").split("+")[0].replace(/\D/g, ""), 10) || 0;
+      const regB =
+        parseInt((b.nro_reg || "0").split("+")[0].replace(/\D/g, ""), 10) || 0;
       return regB - regA;
     });
   }, [montajes, searchTerm, tipoServicioFilter, tecnicoFilter, vendedorFilter]);
@@ -892,6 +899,23 @@ export default function TecnicosDashboardPage() {
                         <div className="font-extrabold text-black text-sm">
                           Reg: {order.nro_reg}
                         </div>
+                        {order.facturasAdicionales &&
+                          order.facturasAdicionales.length > 0 && (
+                            <span
+                              className="inline-block mt-1 text-[10px] text-black bg-[#FAF6EE] border border-black px-2 py-0.5 rounded-md font-mono font-bold"
+                              title={order.facturasAdicionales
+                                .map(
+                                  (f, idx) =>
+                                    `Factura #${idx + 2}: ${f.nro_reg} (${f.fecha_facturacion})`
+                                )
+                                .join(" · ")}
+                            >
+                              +{order.facturasAdicionales.length} Fact.:{" "}
+                              {order.facturasAdicionales
+                                .map((f) => f.nro_reg)
+                                .join(", ")}
+                            </span>
+                          )}
                         {order.prioridad === "URGENTE" && (
                           <span className="inline-block mt-1 text-xs text-white bg-[#E76F51] border border-black px-2 py-0.5 rounded-full font-mono font-bold uppercase shadow-[1px_1px_0px_#000]">
                             Urgente
@@ -1129,7 +1153,11 @@ export default function TecnicosDashboardPage() {
                   </span>
                 </div>
                 <div>
-                  <span className="text-neutral-700 block font-mono text-[10px] uppercase font-bold">Fecha de Montaje:</span>
+                  <span className="text-neutral-700 block font-mono text-[10px] uppercase font-bold">Fecha Facturación:</span>
+                  <span className="text-black font-mono font-semibold">{selectedOrderForDetail.fecha_facturacion}</span>
+                </div>
+                <div>
+                  <span className="text-neutral-700 block font-mono text-[10px] uppercase font-bold">Fecha Prometida:</span>
                   <span className="text-black font-mono font-semibold">{selectedOrderForDetail.fecha_montaje}</span>
                 </div>
                 <div>
@@ -1146,6 +1174,25 @@ export default function TecnicosDashboardPage() {
                   <span className="text-neutral-700 block font-mono text-[10px] uppercase font-bold">Progreso QA:</span>
                   <strong className="text-black font-mono font-extrabold">{selectedOrderForDetail.progreso}%</strong>
                 </div>
+                {selectedOrderForDetail.facturasAdicionales &&
+                  selectedOrderForDetail.facturasAdicionales.length > 0 && (
+                    <div className="col-span-full pt-2 border-t border-black/15 space-y-1">
+                      <span className="text-neutral-700 block font-mono text-[10px] uppercase font-bold">
+                        Facturas Adicionales de Componentes:
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {selectedOrderForDetail.facturasAdicionales.map((f, idx) => (
+                          <span
+                            key={idx}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-black font-mono text-[11px] font-bold text-black shadow-[1px_1px_0px_#000]"
+                          >
+                            Factura #{idx + 2}: {f.nro_reg}
+                            {f.fecha_facturacion ? ` · ${f.fecha_facturacion}` : ""}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
               </div>
 
               {/* Componentes Verificados */}
@@ -1610,13 +1657,32 @@ export default function TecnicosDashboardPage() {
                       {selectedOrderForCert.cliente}
                     </strong>
                   </div>
-                  <div className="flex items-center justify-between gap-2 text-[10.5px] font-mono text-black pt-0.5">
-                    <span>
-                      <span className="thermal-label font-black">Reg:</span> <strong className="thermal-value font-black">{selectedOrderForCert.nro_reg}</strong>
-                    </span>
-                    <span>
-                      <span className="thermal-label font-black">Fecha:</span> <strong className="thermal-value font-black">{selectedOrderForCert.fecha_montaje}</strong>
-                    </span>
+                  <div className="text-[10.5px] font-mono text-black pt-0.5 space-y-0.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <span>
+                        <span className="thermal-label font-black">Reg:</span>{" "}
+                        <strong className="thermal-value font-black">{selectedOrderForCert.nro_reg}</strong>
+                      </span>
+                      <span className="text-right">
+                        <span className="thermal-label font-black">Fact:</span>{" "}
+                        <strong className="thermal-value font-black">{selectedOrderForCert.fecha_facturacion}</strong>
+                      </span>
+                    </div>
+                    {selectedOrderForCert.facturasAdicionales &&
+                      selectedOrderForCert.facturasAdicionales.length > 0 &&
+                      selectedOrderForCert.facturasAdicionales.map((f, idx) => (
+                        <div key={idx} className="text-[10px] leading-tight">
+                          <span className="thermal-label font-black">Fact. #{idx + 2}:</span>{" "}
+                          <strong className="thermal-value font-black">
+                            {f.nro_reg}
+                            {f.fecha_facturacion ? ` (${f.fecha_facturacion})` : ""}
+                          </strong>
+                        </div>
+                      ))}
+                    <div className="text-[10.5px] leading-tight">
+                      <span className="thermal-label font-black">Prometida:</span>{" "}
+                      <strong className="thermal-value font-black">{selectedOrderForCert.fecha_montaje}</strong>
+                    </div>
                   </div>
                   {selectedOrderForCert.prioridad !== "NORMAL" && (
                     <div className="inline-block border-2 border-black px-1.5 py-0.5 text-[9px] font-mono font-black uppercase text-black bg-white">

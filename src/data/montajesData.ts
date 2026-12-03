@@ -189,12 +189,18 @@ export function joinRamStickSerials(
   return normalized.map((v) => v || "N/A").join(" | ");
 }
 
+export interface FacturaAdicionalMontaje {
+  nro_reg: string;
+  fecha_facturacion: string;
+}
+
 export interface OrdenMontajeReal {
   id: string; // Ej: "MNT-966565"
   nro_reg: string; // Nro. Registro / Interno
   cliente: string;
   fecha_facturacion: string;
   fecha_montaje: string;
+  facturasAdicionales?: FacturaAdicionalMontaje[];
   vendedor: string;
   canal: "Tienda" | "Ecommerce - Web" | "Empresas / Coorporativo";
   estado: "Entregado" | "Rev. Cerrado" | "En Proceso" | "Pendiente";
@@ -2392,6 +2398,27 @@ export function formatearNombreComponenteBasico(raw: string, categoria?: string)
     .trim()}${pcSuffix}`;
 }
 
+/**
+ * Normaliza una fecha YYYY-MM-DD a DD/MM/YYYY y adjunta hora exacta (HH:mm) o franja horaria aproximada.
+ */
+export function formatFechaMontajeDisplay(
+  rawDate: string,
+  extraTimeOrSlot?: string
+): string {
+  const baseTrim = String(rawDate || "").trim();
+  const baseFormatted = baseTrim.replace(
+    /^(\d{4})-(\d{2})-(\d{2})/,
+    "$3/$2/$1"
+  );
+  const extra = String(extraTimeOrSlot || "").trim();
+  if (!baseFormatted) return extra;
+  if (!extra) return baseFormatted;
+  if (/^\d{1,2}:\d{2}$/.test(extra)) {
+    return `${baseFormatted} ${extra}`;
+  }
+  return `${baseFormatted} · ${extra}`;
+}
+
 export function formatMontajeWhatsAppMessage(params: {
   cliente: string;
   nro_reg: string;
@@ -2401,7 +2428,9 @@ export function formatMontajeWhatsAppMessage(params: {
   cantidadEquipos: number;
   tecnico: string;
   prioridad: string;
+  fecha_facturacion?: string;
   fecha_montaje: string;
+  facturasAdicionales?: FacturaAdicionalMontaje[];
   componentes: ComponenteMontaje[];
   observaciones?: string;
 }): string {
@@ -2412,13 +2441,27 @@ export function formatMontajeWhatsAppMessage(params: {
       ? "Montaje de PC Completa"
       : "Expansión / Upgrade de Notebook";
 
-  // Formatear fecha prometida a formato local DD/MM/AAAA si viene en YYYY-MM-DD
-  const rawFecha = params.fecha_montaje || "";
-  const partsFecha = rawFecha.split("-");
-  const fechaFormateada =
-    partsFecha.length === 3 && partsFecha[0].length === 4
-      ? `${partsFecha[2]}/${partsFecha[1]}/${partsFecha[0]}`
-      : rawFecha || "A definir";
+  const formatDateValue = (val?: string) =>
+    String(val || "")
+      .trim()
+      .replace(/^(\d{4})-(\d{2})-(\d{2})/, "$3/$2/$1");
+
+  const fechaFactFormateada = formatDateValue(params.fecha_facturacion);
+  const fechaFormateada = formatDateValue(params.fecha_montaje) || "A definir";
+
+  const extraFacturas = Array.isArray(params.facturasAdicionales)
+    ? params.facturasAdicionales.filter((f) => f && f.nro_reg?.trim())
+    : [];
+  const extraFacturasLines = extraFacturas
+    .map(
+      (f, idx) =>
+        `\n➕ *Factura Adicional #${idx + 2}:* ${f.nro_reg.trim()}${
+          f.fecha_facturacion
+            ? ` (${formatDateValue(f.fecha_facturacion)})`
+            : ""
+        }`
+    )
+    .join("");
 
   // Formato visual y ordenado para la prioridad operativa
   const prioUpper = (params.prioridad || "NORMAL").toUpperCase();
@@ -2445,7 +2488,9 @@ export function formatMontajeWhatsAppMessage(params: {
   return `🛠️ *NISSEI TALLER DE MONTAJES · NUEVO INGRESO*
 Se ha registrado el ingreso a taller para el cliente *${clienteNombre}*:
 
-📋 *Nro. Registro / Interno:* ${params.nro_reg || "Pendiente"}
+📋 *Nro. Registro / Interno:* ${params.nro_reg || "Pendiente"}${
+    fechaFactFormateada ? `\n🧾 *Facturación:* ${fechaFactFormateada}` : ""
+  }${extraFacturasLines}
 👤 *Cliente:* ${clienteNombre}
 💼 *Vendedor Responsable:* ${params.vendedor || "No asignado"} (${params.canal || "Tienda"})
 ⚙️ *Servicio:* ${servicioNombre}

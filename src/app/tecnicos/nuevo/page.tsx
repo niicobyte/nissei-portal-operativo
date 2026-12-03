@@ -22,6 +22,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Zap,
+  Clock,
 } from "lucide-react";
 import {
   enriquecerComponente,
@@ -41,6 +42,7 @@ import {
   MONTAJES_WHATSAPP_GROUP_ID,
   ComponenteMontaje,
   OrdenMontajeReal,
+  FacturaAdicionalMontaje,
   SkuCatalogItem,
   addMontajeAsync,
   fetchMontajesFromMySQL,
@@ -59,6 +61,7 @@ import {
   normalizeUpcCode,
   splitRamStickSerials,
   joinRamStickSerials,
+  formatFechaMontajeDisplay,
   formatMontajeWhatsAppMessage,
 } from "@/data/montajesData";
 import { setCloudSyncWarning } from "@/lib/cloudSync";
@@ -74,12 +77,44 @@ import {
 const EXPANSION_PRIORITY_CATS = new Set(["NOTEBOOK", "RAM", "ALMACENAMIENTO"]);
 const TECNICOS_NUEVO_DRAFT_KEY = "tecnicos_nuevo";
 
+interface AdditionalInvoiceDraftItem {
+  nro_reg: string;
+  date: string;
+  time: string;
+}
+
+const HORARIO_APROXIMADO_OPTIONS: CleanSelectOption[] = [
+  { value: "", label: "Durante el día (Sin hora fija)" },
+  { value: "A primera hora (~08:00 - 09:30)", label: "A primera hora (~08:00 - 09:30)" },
+  { value: "Media mañana (~10:00 - 11:30)", label: "Media mañana (~10:00 - 11:30)" },
+  { value: "Mediodía (~12:00 - 13:30)", label: "Mediodía (~12:00 - 13:30)" },
+  { value: "Por la tarde (~14:00 - 16:00)", label: "Por la tarde (~14:00 - 16:00)" },
+  { value: "Media tarde (~16:00 - 17:30)", label: "Media tarde (~16:00 - 17:30)" },
+  { value: "Última hora (~17:30 - 19:00)", label: "Última hora (~17:30 - 19:00)" },
+  { value: "Aprox. ~09:00 hs", label: "Aprox. ~09:00 hs" },
+  { value: "Aprox. ~10:00 hs", label: "Aprox. ~10:00 hs" },
+  { value: "Aprox. ~11:00 hs", label: "Aprox. ~11:00 hs" },
+  { value: "Aprox. ~12:00 hs", label: "Aprox. ~12:00 hs" },
+  { value: "Aprox. ~14:00 hs", label: "Aprox. ~14:00 hs" },
+  { value: "Aprox. ~15:00 hs", label: "Aprox. ~15:00 hs" },
+  { value: "Aprox. ~16:00 hs", label: "Aprox. ~16:00 hs" },
+  { value: "Aprox. ~17:00 hs", label: "Aprox. ~17:00 hs" },
+  { value: "Aprox. ~18:00 hs", label: "Aprox. ~18:00 hs" },
+];
+
+function getCurrentHHMM(): string {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+}
+
 interface TecnicosNuevoDraft {
   salesAgent: string;
   customSalesAgent: string;
   salesChannel: "Tienda" | "Ecommerce - Web" | "Empresas / Coorporativo";
   nroRegistroInterno: string;
   invoiceDate: string;
+  invoiceTime?: string;
+  additionalInvoices?: AdditionalInvoiceDraftItem[];
   clientName: string;
   cantidadEquipos: number;
   tipoServicio: "Montaje" | "Expansion";
@@ -93,6 +128,7 @@ interface TecnicosNuevoDraft {
   customTech?: string;
   priority: "NORMAL" | "EXPRESS" | "URGENTE";
   assemblyDate: string;
+  assemblyApproxTime?: string;
   observations: string;
 }
 
@@ -143,6 +179,10 @@ export default function NuevoIngresoMontajePage() {
   const [salesChannel, setSalesChannel] = useState<"Tienda" | "Ecommerce - Web" | "Empresas / Coorporativo">("Tienda");
   const [nroRegistroInterno, setNroRegistroInterno] = useState<string>("");
   const [invoiceDate, setInvoiceDate] = useState<string>(todayStr);
+  const [invoiceTime, setInvoiceTime] = useState<string>(() => getCurrentHHMM());
+  const [additionalInvoices, setAdditionalInvoices] = useState<
+    AdditionalInvoiceDraftItem[]
+  >([]);
 
   // 2. APARTADO DE DATOS DEL CLIENTE & TIPO DE SERVICIO
   const [clientName, setClientName] = useState<string>("");
@@ -182,6 +222,7 @@ export default function NuevoIngresoMontajePage() {
   const [componentError, setComponentError] = useState<string | null>(null);
   const [scannerTarget, setScannerTarget] = useState<
     | { mode: "nro_reg" }
+    | { mode: "extra_reg"; index: number }
     | { mode: "upc" }
     | { mode: "new"; stickIndex?: number }
     | { mode: "row"; index: number; stickIndex?: number }
@@ -291,6 +332,7 @@ export default function NuevoIngresoMontajePage() {
     { value: "URGENTE", label: "URGENTE (Despacho en el día)" },
   ];
   const [assemblyDate, setAssemblyDate] = useState<string>(deliveryDateDefault);
+  const [assemblyApproxTime, setAssemblyApproxTime] = useState<string>("");
   const [observations, setObservations] = useState<string>("");
 
   const [formError, setFormError] = useState<string | null>(null);
@@ -304,6 +346,8 @@ export default function NuevoIngresoMontajePage() {
     salesChannel,
     nroRegistroInterno,
     invoiceDate,
+    invoiceTime,
+    additionalInvoices,
     clientName,
     cantidadEquipos,
     tipoServicio,
@@ -317,6 +361,7 @@ export default function NuevoIngresoMontajePage() {
     customTech,
     priority,
     assemblyDate,
+    assemblyApproxTime,
     observations,
   });
 
@@ -332,6 +377,7 @@ export default function NuevoIngresoMontajePage() {
         Boolean(saved.customSku?.trim()) ||
         Boolean(saved.customDesc?.trim()) ||
         Boolean(saved.customSerial?.trim()) ||
+        (Array.isArray(saved.additionalInvoices) && saved.additionalInvoices.length > 0) ||
         (Array.isArray(saved.components) && saved.components.length > 0);
 
       if (hasContent) {
@@ -340,6 +386,8 @@ export default function NuevoIngresoMontajePage() {
         if (saved.salesChannel) setSalesChannel(saved.salesChannel);
         if (typeof saved.nroRegistroInterno === "string") setNroRegistroInterno(saved.nroRegistroInterno);
         if (saved.invoiceDate) setInvoiceDate(saved.invoiceDate);
+        if (typeof saved.invoiceTime === "string" && saved.invoiceTime) setInvoiceTime(saved.invoiceTime);
+        if (Array.isArray(saved.additionalInvoices)) setAdditionalInvoices(saved.additionalInvoices);
         if (typeof saved.clientName === "string") setClientName(saved.clientName);
         if (typeof saved.cantidadEquipos === "number" && saved.cantidadEquipos >= 1) {
           setCantidadEquipos(saved.cantidadEquipos);
@@ -355,6 +403,7 @@ export default function NuevoIngresoMontajePage() {
         if (typeof saved.customTech === "string") setCustomTech(saved.customTech);
         if (saved.priority) setPriority(saved.priority);
         if (saved.assemblyDate) setAssemblyDate(saved.assemblyDate);
+        if (typeof saved.assemblyApproxTime === "string") setAssemblyApproxTime(saved.assemblyApproxTime);
         if (typeof saved.observations === "string") setObservations(saved.observations);
         setRestoredDraftBanner(true);
       }
@@ -394,6 +443,8 @@ export default function NuevoIngresoMontajePage() {
     salesChannel,
     nroRegistroInterno,
     invoiceDate,
+    invoiceTime,
+    additionalInvoices,
     clientName,
     cantidadEquipos,
     tipoServicio,
@@ -407,6 +458,7 @@ export default function NuevoIngresoMontajePage() {
     customTech,
     priority,
     assemblyDate,
+    assemblyApproxTime,
     observations,
   ]);
 
@@ -867,12 +919,31 @@ export default function NuevoIngresoMontajePage() {
       return;
     }
 
+    const cleanExtraInvoices: FacturaAdicionalMontaje[] = additionalInvoices
+      .filter((inv) => inv.nro_reg.trim().length > 0)
+      .map((inv) => ({
+        nro_reg: inv.nro_reg.trim(),
+        fecha_facturacion: formatFechaMontajeDisplay(
+          inv.date || todayStr,
+          inv.time
+        ),
+      }));
+
+    const formattedInvoiceDate = formatFechaMontajeDisplay(invoiceDate, invoiceTime);
+    const formattedAssemblyDate = formatFechaMontajeDisplay(
+      assemblyDate,
+      assemblyApproxTime
+    );
+
     const newOrder: OrdenMontajeReal = {
       id: newId,
       nro_reg: nroRegistroInterno.trim(),
       cliente: clientName.trim(),
-      fecha_facturacion: invoiceDate,
-      fecha_montaje: assemblyDate,
+      fecha_facturacion: formattedInvoiceDate,
+      fecha_montaje: formattedAssemblyDate,
+      ...(cleanExtraInvoices.length > 0
+        ? { facturasAdicionales: cleanExtraInvoices }
+        : {}),
       vendedor: effectiveVendedor,
       canal: salesChannel,
       estado: "En Proceso",
@@ -907,7 +978,9 @@ export default function NuevoIngresoMontajePage() {
       cantidadEquipos: safeCantidadEquipos,
       tecnico: effectiveTecnico,
       prioridad: priority,
-      fecha_montaje: assemblyDate,
+      fecha_facturacion: formattedInvoiceDate,
+      fecha_montaje: formattedAssemblyDate,
+      facturasAdicionales: cleanExtraInvoices.length > 0 ? cleanExtraInvoices : undefined,
       componentes: components,
       observaciones: observations.trim(),
     });
@@ -971,6 +1044,15 @@ export default function NuevoIngresoMontajePage() {
   const generateWhatsAppMessage = () => {
     const effectiveVendedor = salesAgent === "OTRO" ? customSalesAgent.trim() || "Asesor Comercial" : salesAgent;
     const effectiveTecnico = assignedTech === "OTRO" ? customTech.trim() || "Técnico de Laboratorio" : assignedTech;
+    const previewExtras: FacturaAdicionalMontaje[] = additionalInvoices
+      .filter((inv) => inv.nro_reg.trim().length > 0)
+      .map((inv) => ({
+        nro_reg: inv.nro_reg.trim(),
+        fecha_facturacion: formatFechaMontajeDisplay(
+          inv.date || todayStr,
+          inv.time
+        ),
+      }));
     return formatMontajeWhatsAppMessage({
       cliente: clientName,
       nro_reg: nroRegistroInterno,
@@ -980,7 +1062,9 @@ export default function NuevoIngresoMontajePage() {
       cantidadEquipos: cantidadEquipos,
       tecnico: effectiveTecnico,
       prioridad: priority,
-      fecha_montaje: assemblyDate,
+      fecha_facturacion: formatFechaMontajeDisplay(invoiceDate, invoiceTime),
+      fecha_montaje: formatFechaMontajeDisplay(assemblyDate, assemblyApproxTime),
+      facturasAdicionales: previewExtras.length > 0 ? previewExtras : undefined,
       componentes: components,
       observaciones: observations,
     });
@@ -1102,11 +1186,31 @@ export default function NuevoIngresoMontajePage() {
                   />
                 </div>
 
-                {/* Nro. Registro / Interno */}
+                {/* Nro. Registro / Interno + botón para agregar facturas adicionales */}
                 <div className="sm:col-span-2">
-                  <label className="text-xs sm:text-sm text-black font-heading font-extrabold block mb-1.5">
-                    Nro. Registro / Interno *
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="text-xs sm:text-sm text-black font-heading font-extrabold">
+                      Nro. Registro / Interno *
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAdditionalInvoices((prev) => [
+                          ...prev,
+                          {
+                            nro_reg: "",
+                            date: invoiceDate || todayStr,
+                            time: getCurrentHHMM(),
+                          },
+                        ])
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-bold bg-[#FFD23F] hover:bg-[#FACC15] text-black border-2 border-black shadow-[1px_1px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer"
+                      title="Agregar otra factura adicional con componentes de este mismo montaje"
+                    >
+                      <Plus className="w-3 h-3 stroke-[3]" />
+                      <span>Otra factura</span>
+                    </button>
+                  </div>
                   <div className="flex items-center gap-2">
                     <input
                       id="input-nro-registro"
@@ -1125,18 +1229,156 @@ export default function NuevoIngresoMontajePage() {
                   </div>
                 </div>
 
-                {/* Fecha de Facturación */}
-                <div className="sm:col-span-2">
+                {/* Fecha y Hora Exacta de Facturación */}
+                <div className="sm:col-span-2 lg:col-span-4">
                   <label className="text-xs sm:text-sm text-black font-heading font-extrabold block mb-1.5">
-                    Fecha de Facturación
+                    Fecha y Hora de Facturación (Exacta)
                   </label>
-                  <CleanDatePicker
-                    value={invoiceDate}
-                    onChange={(val) => setInvoiceDate(val)}
-                    placeholder="DD / MM / AAAA"
-                    size="md"
-                  />
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                    <div className="sm:col-span-6 lg:col-span-4">
+                      <CleanDatePicker
+                        value={invoiceDate}
+                        onChange={(val) => setInvoiceDate(val)}
+                        placeholder="DD / MM / AAAA"
+                        size="md"
+                      />
+                    </div>
+                    <div className="sm:col-span-6 lg:col-span-4 flex items-center justify-between gap-2 px-3.5 py-2 min-h-[46px] rounded-xl border-2 border-black bg-[#FFFDF9] shadow-[2px_2px_0px_#000]">
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        <Clock className="w-4 h-4 text-black shrink-0" />
+                        <input
+                          type="time"
+                          value={invoiceTime}
+                          onChange={(e) => setInvoiceTime(e.target.value)}
+                          aria-label="Hora exacta de facturación"
+                          className="w-full min-w-0 bg-transparent text-sm font-mono font-bold text-black outline-none cursor-pointer"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setInvoiceTime(getCurrentHHMM())}
+                        className="px-2 py-0.5 rounded-md bg-black text-[#FFD23F] hover:bg-neutral-800 text-[10px] font-mono font-bold border border-black shrink-0 cursor-pointer"
+                        title="Establecer hora actual exacta"
+                      >
+                        Ahora
+                      </button>
+                    </div>
+                  </div>
                 </div>
+
+                {/* Facturas adicionales de componentes en la misma orden */}
+                {additionalInvoices.length > 0 && (
+                  <div className="sm:col-span-2 lg:col-span-4 bg-[#FAF6EE] p-3.5 rounded-xl border-2 border-black shadow-[2px_2px_0px_#000] space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap border-b border-black/20 pb-2">
+                      <span className="text-xs font-heading font-extrabold text-black uppercase tracking-wide">
+                        Facturas Adicionales de Componentes ({additionalInvoices.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAdditionalInvoices((prev) => [
+                            ...prev,
+                            {
+                              nro_reg: "",
+                              date: invoiceDate || todayStr,
+                              time: getCurrentHHMM(),
+                            },
+                          ])
+                        }
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-mono font-bold bg-[#FFFDF9] hover:bg-[#FFD23F] text-black border border-black shadow-[1px_1px_0px_#000] cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Agregar otra</span>
+                      </button>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {additionalInvoices.map((inv, idx) => (
+                        <div
+                          key={idx}
+                          className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center bg-[#FFFDF9] p-2.5 rounded-xl border-2 border-black shadow-[2px_2px_0px_#000]"
+                        >
+                          <div className="sm:col-span-5 flex items-center gap-1.5">
+                            <span className="text-[10px] font-mono font-black px-2 py-1 rounded bg-[#FFD23F] text-black border border-black shrink-0">
+                              F#{idx + 2}
+                            </span>
+                            <input
+                              id={`input-extra-reg-${idx}`}
+                              type="text"
+                              value={inv.nro_reg}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setAdditionalInvoices((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, nro_reg: val } : item
+                                  )
+                                );
+                              }}
+                              placeholder={`Nro. Factura / Reg #${idx + 2}...`}
+                              className="w-full min-w-0 text-xs sm:text-sm font-mono font-bold border-2 border-black rounded-lg px-2.5 py-2 bg-white text-black outline-none"
+                            />
+                            <ScanButton
+                              onClick={() =>
+                                setScannerTarget({ mode: "extra_reg", index: idx })
+                              }
+                              icon="barcode"
+                              compact
+                              title={`Escanear código de factura #${idx + 2}`}
+                            />
+                          </div>
+
+                          <div className="sm:col-span-3">
+                            <CleanDatePicker
+                              value={inv.date}
+                              onChange={(val) =>
+                                setAdditionalInvoices((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, date: val } : item
+                                  )
+                                )
+                              }
+                              placeholder="DD / MM / AAAA"
+                              size="sm"
+                            />
+                          </div>
+
+                          <div className="sm:col-span-3 flex items-center gap-1.5 px-2.5 py-1.5 min-h-[38px] rounded-lg border-2 border-black bg-white">
+                            <Clock className="w-3.5 h-3.5 text-black shrink-0" />
+                            <input
+                              type="time"
+                              value={inv.time}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setAdditionalInvoices((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, time: val } : item
+                                  )
+                                );
+                              }}
+                              aria-label={`Hora de facturación adicional ${idx + 2}`}
+                              className="w-full min-w-0 bg-transparent text-xs sm:text-sm font-mono font-bold text-black outline-none cursor-pointer"
+                            />
+                          </div>
+
+                          <div className="sm:col-span-1 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setAdditionalInvoices((prev) =>
+                                  prev.filter((_, i) => i !== idx)
+                                )
+                              }
+                              className="p-1.5 text-black hover:text-white hover:bg-[#E76F51] rounded-lg border-2 border-transparent hover:border-black transition-all cursor-pointer"
+                              title={`Quitar factura #${idx + 2}`}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </section>
 
@@ -1905,7 +2147,7 @@ export default function NuevoIngresoMontajePage() {
                 <Wrench className="w-5 h-5 text-black" />
               </div>
 
-              <div className={`grid grid-cols-1 sm:grid-cols-2 ${assignedTech === "OTRO" ? "lg:grid-cols-4" : "lg:grid-cols-3"} gap-3 sm:gap-4`}>
+              <div className={`grid grid-cols-1 sm:grid-cols-2 ${assignedTech === "OTRO" ? "lg:grid-cols-3" : "lg:grid-cols-2"} gap-3 sm:gap-4`}>
                 {/* Técnico Responsable */}
                 <div>
                   <label className="text-xs sm:text-sm text-black font-heading font-extrabold block mb-1.5">
@@ -1974,18 +2216,34 @@ export default function NuevoIngresoMontajePage() {
                   />
                 </div>
 
-                {/* Fecha Estimada */}
-                <div>
-                  <label className="text-xs sm:text-sm text-black font-heading font-extrabold block mb-1.5">
-                    Fecha Prometida de Entrega
-                  </label>
-                  <CleanDatePicker
-                    value={assemblyDate}
-                    onChange={(val) => setAssemblyDate(val)}
-                    placeholder="DD / MM / AAAA"
-                    align="right"
-                    size="md"
-                  />
+                {/* Fecha Estimada + Horario Aproximado */}
+                <div className="col-span-full grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 pt-1 border-t border-black/15">
+                  <div>
+                    <label className="text-xs sm:text-sm text-black font-heading font-extrabold block mb-1.5">
+                      Fecha Prometida de Entrega
+                    </label>
+                    <CleanDatePicker
+                      value={assemblyDate}
+                      onChange={(val) => setAssemblyDate(val)}
+                      placeholder="DD / MM / AAAA"
+                      align="left"
+                      size="md"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs sm:text-sm text-black font-heading font-extrabold block mb-1.5">
+                      Horario Aproximado Prometido
+                    </label>
+                    <CleanSelect
+                      value={assemblyApproxTime}
+                      onChange={(val) => setAssemblyApproxTime(val)}
+                      options={HORARIO_APROXIMADO_OPTIONS}
+                      size="md"
+                      fullWidth
+                      dropdownWidth="w-full"
+                      className="w-full justify-between"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -2038,6 +2296,37 @@ export default function NuevoIngresoMontajePage() {
                   <span className="font-mono text-neutral-700 text-xs shrink-0">Nro. Registro / Interno:</span>
                   <span className="font-mono font-bold text-black bg-[#FFD23F] px-2 py-0.5 rounded border border-black shadow-[1px_1px_0px_#000] truncate max-w-[180px]">
                     {nroRegistroInterno || "---"}
+                  </span>
+                </div>
+
+                <div className="pt-2 flex justify-between items-center gap-2">
+                  <span className="font-mono text-neutral-700 text-xs shrink-0">Facturación:</span>
+                  <span className="font-mono font-bold text-black text-right truncate">
+                    {formatFechaMontajeDisplay(invoiceDate, invoiceTime) || "---"}
+                  </span>
+                </div>
+
+                {additionalInvoices
+                  .filter((inv) => inv.nro_reg.trim().length > 0)
+                  .map((inv, idx) => (
+                    <div
+                      key={idx}
+                      className="pt-2 flex justify-between items-center gap-2 text-xs"
+                    >
+                      <span className="font-mono text-neutral-700 shrink-0">
+                        Factura #{idx + 2}:
+                      </span>
+                      <span className="font-mono font-bold text-black text-right truncate">
+                        {inv.nro_reg.trim()} (
+                        {formatFechaMontajeDisplay(inv.date || todayStr, inv.time)})
+                      </span>
+                    </div>
+                  ))}
+
+                <div className="pt-2 flex justify-between items-center gap-2">
+                  <span className="font-mono text-neutral-700 text-xs shrink-0">Entrega Prometida:</span>
+                  <span className="font-mono font-bold text-black text-right truncate max-w-[210px]">
+                    {formatFechaMontajeDisplay(assemblyDate, assemblyApproxTime)}
                   </span>
                 </div>
 
@@ -2156,16 +2445,22 @@ export default function NuevoIngresoMontajePage() {
 
         <BarcodeScannerModal
           isOpen={scannerTarget !== null}
-          scanMode={scannerTarget?.mode === "nro_reg" ? "barcode" : "all"}
+          scanMode={
+            scannerTarget?.mode === "nro_reg" || scannerTarget?.mode === "extra_reg"
+              ? "barcode"
+              : "all"
+          }
           title={
             scannerTarget?.mode === "nro_reg"
               ? "Escanear Nro. Registro / Interno (Barras)"
-              : scannerTarget?.mode === "upc"
-                ? "Escanear UPC / Código de Producto"
-                : "Escanear Serial (QR / Código de Barras)"
+              : scannerTarget?.mode === "extra_reg"
+                ? `Escanear Factura Adicional #${scannerTarget.index + 2} (Barras)`
+                : scannerTarget?.mode === "upc"
+                  ? "Escanear UPC / Código de Producto"
+                  : "Escanear Serial (QR / Código de Barras)"
           }
           subtitle={
-            scannerTarget?.mode === "nro_reg"
+            scannerTarget?.mode === "nro_reg" || scannerTarget?.mode === "extra_reg"
               ? "Apuntá la cámara al código de barras del número de registro o comprobante."
               : scannerTarget?.mode === "upc"
                 ? "Apuntá la cámara al código UPC de la caja para completar el SKU automáticamente o vincularlo."
@@ -2175,6 +2470,13 @@ export default function NuevoIngresoMontajePage() {
           onDetected={(code, formatLabel) => {
             if (scannerTarget?.mode === "nro_reg") {
               setNroRegistroInterno(code);
+            } else if (scannerTarget?.mode === "extra_reg") {
+              const targetIdx = scannerTarget.index;
+              setAdditionalInvoices((prev) =>
+                prev.map((item, i) =>
+                  i === targetIdx ? { ...item, nro_reg: code } : item
+                )
+              );
             } else if (scannerTarget?.mode === "upc") {
               handleUpcChange(code, formatLabel);
             } else if (scannerTarget?.mode === "row") {

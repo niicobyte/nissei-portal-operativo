@@ -372,10 +372,11 @@ export async function ensureDatabaseInitialized(): Promise<void> {
       await pool.query(`
         CREATE TABLE IF NOT EXISTS ordenes_montaje (
           id VARCHAR(60) PRIMARY KEY,
-          nro_reg VARCHAR(60) NOT NULL,
+          nro_reg VARCHAR(255) NOT NULL,
           cliente VARCHAR(200) NOT NULL,
-          fecha_facturacion VARCHAR(50) NOT NULL,
-          fecha_montaje VARCHAR(50) NOT NULL,
+          fecha_facturacion VARCHAR(120) NOT NULL,
+          fecha_montaje VARCHAR(120) NOT NULL,
+          facturas_adicionales_json TEXT DEFAULT NULL,
           vendedor VARCHAR(150) NOT NULL,
           canal VARCHAR(100) NOT NULL,
           estado VARCHAR(60) NOT NULL,
@@ -393,6 +394,22 @@ export async function ensureDatabaseInitialized(): Promise<void> {
           INDEX idx_montaje_tecnico (tecnico)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
       `);
+
+      try {
+        await pool.query(
+          "ALTER TABLE ordenes_montaje MODIFY COLUMN nro_reg VARCHAR(255) NOT NULL, MODIFY COLUMN fecha_facturacion VARCHAR(120) NOT NULL, MODIFY COLUMN fecha_montaje VARCHAR(120) NOT NULL"
+        );
+      } catch {
+        // Las columnas ya tienen el ancho actualizado
+      }
+
+      try {
+        await pool.query(
+          "ALTER TABLE ordenes_montaje ADD COLUMN facturas_adicionales_json TEXT DEFAULT NULL"
+        );
+      } catch {
+        // La columna facturas_adicionales_json ya existe
+      }
 
       await pool.query(`
         CREATE TABLE IF NOT EXISTS recepcion_cde_tickets (
@@ -1043,12 +1060,24 @@ export async function dbGetMontajes(): Promise<OrdenMontajeReal[]> {
     } catch {
       componentes = [];
     }
+    let facturasAdicionales;
+    try {
+      const parsedFact = r.facturas_adicionales_json
+        ? JSON.parse(r.facturas_adicionales_json)
+        : null;
+      if (Array.isArray(parsedFact) && parsedFact.length > 0) {
+        facturasAdicionales = parsedFact;
+      }
+    } catch {
+      facturasAdicionales = undefined;
+    }
     return {
       id: r.id,
       nro_reg: r.nro_reg,
       cliente: r.cliente,
       fecha_facturacion: r.fecha_facturacion,
       fecha_montaje: r.fecha_montaje,
+      ...(facturasAdicionales ? { facturasAdicionales } : {}),
       vendedor: r.vendedor,
       canal: r.canal,
       estado: r.estado,
