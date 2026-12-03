@@ -113,7 +113,8 @@ export function middleware(req: NextRequest) {
     if (
       pathname.startsWith("/api/db") ||
       pathname.startsWith("/api/whatsapp") ||
-      pathname.startsWith("/api/telemetry")
+      pathname.startsWith("/api/telemetry") ||
+      pathname.startsWith("/api/product-accessories")
     ) {
       return NextResponse.json(
         { ok: false, error: "No disponible en el dominio de cotizaciones." },
@@ -182,8 +183,12 @@ export function middleware(req: NextRequest) {
     }
   }
 
-  // 1. Protección de Endpoints de API (/api/db y /api/whatsapp)
-  if (pathname.startsWith("/api/db") || pathname.startsWith("/api/whatsapp")) {
+  // 1. Protección de Endpoints de API (/api/db, /api/whatsapp y /api/product-accessories)
+  if (
+    pathname.startsWith("/api/db") ||
+    pathname.startsWith("/api/whatsapp") ||
+    pathname.startsWith("/api/product-accessories")
+  ) {
     const isAdminHeaderAllowed = hasValidAdminHeader(req);
 
     if (!user && !isAdminHeaderAllowed) {
@@ -243,5 +248,6 @@ export const config = {
     "/api/db/:path*",
     "/api/whatsapp/:path*",
     "/api/telemetry/:path*",
+    "/api/product-accessories/:path*",
   ],
 };

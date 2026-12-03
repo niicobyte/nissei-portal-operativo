@@ -49,6 +49,7 @@ import {
   Edit3,
   Link2,
   Unlink,
+  Globe,
 } from "lucide-react";
 import {
   UbicacionCascadaSelector,
@@ -60,8 +61,11 @@ import { OrderSearchInput } from "@/components/common/OrderSearchInput";
 import { matchesCategoryFilter, normalizeComponentName } from "@/data/recepcionCategories";
 import {
   QUICK_ACCESSORIES_BY_TYPE_STORAGE_KEY,
-  getComponentAccessoryKey,
+  WEB_ACCESSORIES_CACHE_STORAGE_KEY,
   getDefaultAccessoriesForComponent,
+  getProductAccessoryKeys,
+  inferSmartProductAccessories,
+  mergeAccessoryLists,
 } from "@/data/recepcionAccesorioPresets";
 import { SpeedTruck } from "@/components/common/SpeedTruck";
 import { readMultipleSpreadsheetsForSati, SPREADSHEET_FILE_ACCEPT } from "@/lib/spreadsheetImport";
@@ -772,6 +776,18 @@ export default function RecepcionDashboardPage() {
   const [modalAccessoriesList, setModalAccessoriesList] = useState<string[]>([]);
   const [modalNewAccessory, setModalNewAccessory] = useState<string>("");
   const [quickAccessoriesByType, setQuickAccessoriesByType] = useState<Record<string, string[]>>({});
+  const [webAccessoriesCache, setWebAccessoriesCache] = useState<
+    Record<
+      string,
+      {
+        accessories: string[];
+        subtypeLabel?: string | null;
+        matchedTitle?: string | null;
+        source?: string;
+      }
+    >
+  >({});
+  const [isSearchingWebAccessories, setIsSearchingWebAccessories] = useState(false);
   const [isAddingQuickShortcut, setIsAddingQuickShortcut] = useState(false);
   const [newQuickShortcutText, setNewQuickShortcutText] = useState("");
   const [isCableDropdownOpen, setIsCableDropdownOpen] = useState(false);
@@ -806,37 +822,137 @@ export default function RecepcionDashboardPage() {
 
   const TECNICOS_RECEPCION_STORAGE_KEY = "nissei_recepcion_tecnicos_lista_v1";
 
-  const activeComponentKey = useMemo(
-    () => getComponentAccessoryKey(selectedTicket?.tipoComponente),
-    [selectedTicket?.tipoComponente]
+  const parseAccesoriosString = (raw: string | undefined): string[] => {
+    if (!raw) return [];
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.toLowerCase().includes("sin accesorios")) return [];
+    return trimmed.split(/,\s*/).map((s) => s.trim()).filter(Boolean);
+  };
+
+  const productAccessoryMeta = useMemo(
+    () =>
+      getProductAccessoryKeys({
+        codigoProducto: selectedTicket?.codigoProducto,
+        marca: selectedTicket?.marca,
+        modelo: selectedTicket?.modelo,
+        tipoComponente: selectedTicket?.tipoComponente,
+      }),
+    [
+      selectedTicket?.codigoProducto,
+      selectedTicket?.marca,
+      selectedTicket?.modelo,
+      selectedTicket?.tipoComponente,
+    ]
   );
 
-  const activeComponentLabel = useMemo(() => {
-    const raw = selectedTicket?.tipoComponente?.trim();
-    return raw || "General";
-  }, [selectedTicket?.tipoComponente]);
+  const activeComponentKey = productAccessoryMeta.primaryKey;
+  const activeComponentLabel = productAccessoryMeta.displayLabel;
 
-  const defaultQuickAccessoriesForType = useMemo(
-    () => getDefaultAccessoriesForComponent(selectedTicket?.tipoComponente),
-    [selectedTicket?.tipoComponente]
+  const smartInferredMeta = useMemo(
+    () =>
+      inferSmartProductAccessories({
+        codigoProducto: selectedTicket?.codigoProducto,
+        tipoComponente: selectedTicket?.tipoComponente,
+        marca: selectedTicket?.marca,
+        modelo: selectedTicket?.modelo,
+      }),
+    [
+      selectedTicket?.codigoProducto,
+      selectedTicket?.tipoComponente,
+      selectedTicket?.marca,
+      selectedTicket?.modelo,
+    ]
   );
 
-  const hasCustomQuickAccessories = useMemo(
-    () => Object.prototype.hasOwnProperty.call(quickAccessoriesByType, activeComponentKey),
-    [quickAccessoriesByType, activeComponentKey]
-  );
-
-  const quickAccessories = useMemo(() => {
-    if (hasCustomQuickAccessories) {
-      return quickAccessoriesByType[activeComponentKey];
+  const cachedWebEntry = useMemo(() => {
+    if (!selectedTicket) return undefined;
+    if (webAccessoriesCache[productAccessoryMeta.primaryKey]) {
+      return webAccessoriesCache[productAccessoryMeta.primaryKey];
     }
-    return defaultQuickAccessoriesForType;
+    if (
+      productAccessoryMeta.modelKey &&
+      webAccessoriesCache[productAccessoryMeta.modelKey]
+    ) {
+      return webAccessoriesCache[productAccessoryMeta.modelKey];
+    }
+    return undefined;
+  }, [selectedTicket, webAccessoriesCache, productAccessoryMeta]);
+
+  const historicalProductAccessories = useMemo(() => {
+    if (!selectedTicket || !productAccessoryMeta.isProductScoped) return [];
+    const skuTarget = productAccessoryMeta.skuKey;
+    const modelTarget = productAccessoryMeta.modelKey;
+    const collected: string[] = [];
+
+    for (const t of tickets) {
+      if (t.idOrden === selectedTicket.idOrden || !t.accesorios) continue;
+      const tMeta = getProductAccessoryKeys({
+        codigoProducto: t.codigoProducto,
+        marca: t.marca,
+        modelo: t.modelo,
+        tipoComponente: t.tipoComponente,
+      });
+      const sameSku = Boolean(skuTarget && tMeta.skuKey === skuTarget);
+      const sameModel = Boolean(modelTarget && tMeta.modelKey === modelTarget);
+      if (sameSku || sameModel) {
+        collected.push(...parseAccesoriosString(t.accesorios));
+      }
+    }
+
+    return mergeAccessoryLists(collected);
+  }, [selectedTicket, productAccessoryMeta, tickets]);
+
+  const defaultQuickAccessoriesForType = useMemo(() => {
+    if (!productAccessoryMeta.isProductScoped) {
+      return getDefaultAccessoriesForComponent(selectedTicket?.tipoComponente);
+    }
+    return mergeAccessoryLists(
+      smartInferredMeta.accessories,
+      cachedWebEntry?.accessories,
+      historicalProductAccessories
+    );
   }, [
-    hasCustomQuickAccessories,
-    quickAccessoriesByType,
-    activeComponentKey,
-    defaultQuickAccessoriesForType,
+    productAccessoryMeta.isProductScoped,
+    selectedTicket?.tipoComponente,
+    smartInferredMeta.accessories,
+    cachedWebEntry,
+    historicalProductAccessories,
   ]);
+
+  const customQuickList = useMemo(() => {
+    if (
+      productAccessoryMeta.skuKey &&
+      Object.prototype.hasOwnProperty.call(quickAccessoriesByType, productAccessoryMeta.skuKey)
+    ) {
+      return quickAccessoriesByType[productAccessoryMeta.skuKey];
+    }
+    if (
+      productAccessoryMeta.modelKey &&
+      Object.prototype.hasOwnProperty.call(quickAccessoriesByType, productAccessoryMeta.modelKey)
+    ) {
+      return quickAccessoriesByType[productAccessoryMeta.modelKey];
+    }
+    if (
+      !productAccessoryMeta.isProductScoped &&
+      Object.prototype.hasOwnProperty.call(quickAccessoriesByType, productAccessoryMeta.componentKey)
+    ) {
+      return quickAccessoriesByType[productAccessoryMeta.componentKey];
+    }
+    return null;
+  }, [quickAccessoriesByType, productAccessoryMeta]);
+
+  const hasCustomQuickAccessories = customQuickList !== null;
+
+  const quickAccessories = useMemo(
+    () => (customQuickList !== null ? customQuickList : defaultQuickAccessoriesForType),
+    [customQuickList, defaultQuickAccessoriesForType]
+  );
+
+  const detectedAccessorySubtypeLabel = useMemo(() => {
+    if (cachedWebEntry?.subtypeLabel) return cachedWebEntry.subtypeLabel;
+    if (smartInferredMeta.subtypeLabel) return smartInferredMeta.subtypeLabel;
+    return null;
+  }, [cachedWebEntry?.subtypeLabel, smartInferredMeta.subtypeLabel]);
 
   const CABLE_ACCESSORY_OPTIONS = useMemo(() => [
     {
@@ -939,6 +1055,20 @@ export default function RecepcionDashboardPage() {
 
   useEffect(() => {
     try {
+      const rawWeb = localStorage.getItem(WEB_ACCESSORIES_CACHE_STORAGE_KEY);
+      if (rawWeb) {
+        const parsedWeb = JSON.parse(rawWeb);
+        if (parsedWeb && typeof parsedWeb === "object" && !Array.isArray(parsedWeb)) {
+          setWebAccessoriesCache(parsedWeb);
+        }
+      }
+    } catch {
+      setWebAccessoriesCache({});
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
       const raw = localStorage.getItem(TECNICOS_RECEPCION_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
@@ -955,67 +1085,196 @@ export default function RecepcionDashboardPage() {
 
   const prevOpenTicketIdRef = useRef<string | null>(null);
   const latestAccessoriesSeqRef = useRef(0);
+  const webLookupAbortRef = useRef<AbortController | null>(null);
+
+  const getWritableAccessoryKeys = (meta = productAccessoryMeta): string[] => {
+    if (!meta.isProductScoped) return [meta.componentKey];
+    const keys: string[] = [];
+    if (meta.skuKey) keys.push(meta.skuKey);
+    if (meta.modelKey && !keys.includes(meta.modelKey)) keys.push(meta.modelKey);
+    return keys.length > 0 ? keys : [meta.componentKey];
+  };
+
+  const persistQuickAccessoriesMap = (nextMap: Record<string, string[]>) => {
+    setQuickAccessoriesByType(nextMap);
+    try {
+      localStorage.setItem(QUICK_ACCESSORIES_BY_TYPE_STORAGE_KEY, JSON.stringify(nextMap));
+    } catch {}
+    void saveRecepcionPortalConfig("recepcion_accesorios_por_tipo", nextMap);
+  };
+
+  const fetchProductAccessoriesFromWeb = async (
+    ticket: RecepcionTicket,
+    options: { forceRefresh: boolean; silent: boolean }
+  ) => {
+    const meta = getProductAccessoryKeys({
+      codigoProducto: ticket.codigoProducto,
+      marca: ticket.marca,
+      modelo: ticket.modelo,
+      tipoComponente: ticket.tipoComponente,
+    });
+    if (!meta.isProductScoped) {
+      if (!options.silent) {
+        showToast("⚠️ Esta orden no tiene SKU ni modelo específico para buscar en internet.");
+      }
+      return;
+    }
+
+    webLookupAbortRef.current?.abort();
+    const controller = new AbortController();
+    webLookupAbortRef.current = controller;
+    setIsSearchingWebAccessories(true);
+
+    try {
+      const res = await fetch("/api/product-accessories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          codigoProducto: ticket.codigoProducto || "",
+          marca: ticket.marca || "",
+          modelo: ticket.modelo || "",
+          tipoComponente: ticket.tipoComponente || "",
+          forceRefresh: options.forceRefresh,
+        }),
+        signal: controller.signal,
+      });
+
+      const json = await res.json().catch(() => null);
+      if (controller.signal.aborted) return;
+
+      if (!res.ok || !json?.ok || !Array.isArray(json.accessories)) {
+        if (!options.silent) {
+          showToast("⚠️ No se pudo obtener ficha de accesorios desde la web en este momento.");
+        }
+        return;
+      }
+
+      const nextEntry = {
+        accessories: json.accessories as string[],
+        subtypeLabel: (json.subtypeLabel as string | null) || null,
+        matchedTitle: (json.matchedTitle as string | null) || null,
+        source: (json.source as string) || "heuristica",
+      };
+
+      setWebAccessoriesCache((prev) => {
+        const nextCache = { ...prev, [meta.primaryKey]: nextEntry };
+        if (meta.modelKey) {
+          nextCache[meta.modelKey] = nextEntry;
+        }
+        try {
+          localStorage.setItem(
+            WEB_ACCESSORIES_CACHE_STORAGE_KEY,
+            JSON.stringify(nextCache)
+          );
+        } catch {}
+        return nextCache;
+      });
+
+      if (options.forceRefresh) {
+        const writableKeys = getWritableAccessoryKeys(meta);
+        const hasSavedCustom = writableKeys.some((k) =>
+          Object.prototype.hasOwnProperty.call(quickAccessoriesByType, k)
+        );
+        if (hasSavedCustom) {
+          const baseList =
+            (meta.skuKey && quickAccessoriesByType[meta.skuKey]) ||
+            (meta.modelKey && quickAccessoriesByType[meta.modelKey]) ||
+            [];
+          const mergedCustom = mergeAccessoryLists(baseList, nextEntry.accessories);
+          const nextMap = { ...quickAccessoriesByType };
+          for (const k of writableKeys) {
+            nextMap[k] = mergedCustom;
+          }
+          persistQuickAccessoriesMap(nextMap);
+        }
+      }
+
+      if (!options.silent) {
+        const label = nextEntry.matchedTitle || meta.displayLabel;
+        const subtypeInfo = nextEntry.subtypeLabel ? ` · ${nextEntry.subtypeLabel}` : "";
+        showToast(
+          `🌐 Accesorios actualizados para "${label}"${subtypeInfo} (${nextEntry.accessories.length} sugeridos).`
+        );
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
+      if (!options.silent) {
+        showToast("⚠️ Error de red al consultar accesorios del modelo en internet.");
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setIsSearchingWebAccessories(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!selectedTicket) {
+      webLookupAbortRef.current?.abort();
+      setIsSearchingWebAccessories(false);
+      return;
+    }
+
+    if (
+      !productAccessoryMeta.isProductScoped ||
+      hasCustomQuickAccessories ||
+      cachedWebEntry
+    ) {
+      return;
+    }
+
+    void fetchProductAccessoriesFromWeb(selectedTicket, {
+      forceRefresh: false,
+      silent: true,
+    });
+
+    return () => {
+      webLookupAbortRef.current?.abort();
+    };
+  }, [
+    selectedTicket?.idOrden,
+    productAccessoryMeta.primaryKey,
+    productAccessoryMeta.isProductScoped,
+    hasCustomQuickAccessories,
+    Boolean(cachedWebEntry),
+  ]);
 
   const saveQuickAccessoryShortcut = (val: string) => {
     const trimmed = val.trim();
     if (!trimmed || isCableShortcut(trimmed)) return;
-    const currentList = Object.prototype.hasOwnProperty.call(
-      quickAccessoriesByType,
-      activeComponentKey
-    )
-      ? quickAccessoriesByType[activeComponentKey]
-      : getDefaultAccessoriesForComponent(selectedTicket?.tipoComponente);
+    const currentList = customQuickList !== null ? customQuickList : defaultQuickAccessoriesForType;
     if (currentList.some((p) => p.toLowerCase() === trimmed.toLowerCase())) {
       return;
     }
-    const nextMap = {
-      ...quickAccessoriesByType,
-      [activeComponentKey]: [...currentList, trimmed],
-    };
-    setQuickAccessoriesByType(nextMap);
-    try {
-      localStorage.setItem(QUICK_ACCESSORIES_BY_TYPE_STORAGE_KEY, JSON.stringify(nextMap));
-    } catch {}
-    void saveRecepcionPortalConfig("recepcion_accesorios_por_tipo", nextMap);
+    const nextList = [...currentList, trimmed];
+    const nextMap = { ...quickAccessoriesByType };
+    for (const key of getWritableAccessoryKeys()) {
+      nextMap[key] = nextList;
+    }
+    persistQuickAccessoriesMap(nextMap);
   };
 
   const removeQuickAccessoryShortcut = (val: string) => {
-    const currentList = Object.prototype.hasOwnProperty.call(
-      quickAccessoriesByType,
-      activeComponentKey
-    )
-      ? quickAccessoriesByType[activeComponentKey]
-      : getDefaultAccessoriesForComponent(selectedTicket?.tipoComponente);
+    const currentList = customQuickList !== null ? customQuickList : defaultQuickAccessoriesForType;
     const nextList = currentList.filter((p) => p !== val);
-    const nextMap = {
-      ...quickAccessoriesByType,
-      [activeComponentKey]: nextList,
-    };
-    setQuickAccessoriesByType(nextMap);
-    try {
-      localStorage.setItem(QUICK_ACCESSORIES_BY_TYPE_STORAGE_KEY, JSON.stringify(nextMap));
-    } catch {}
-    void saveRecepcionPortalConfig("recepcion_accesorios_por_tipo", nextMap);
+    const nextMap = { ...quickAccessoriesByType };
+    for (const key of getWritableAccessoryKeys()) {
+      nextMap[key] = nextList;
+    }
+    persistQuickAccessoriesMap(nextMap);
   };
 
   const resetQuickAccessoriesForCurrentType = () => {
-    if (!Object.prototype.hasOwnProperty.call(quickAccessoriesByType, activeComponentKey)) {
-      return;
-    }
+    const writableKeys = getWritableAccessoryKeys();
+    const hasAnyKey = writableKeys.some((k) =>
+      Object.prototype.hasOwnProperty.call(quickAccessoriesByType, k)
+    );
+    if (!hasAnyKey) return;
     const nextMap = { ...quickAccessoriesByType };
-    delete nextMap[activeComponentKey];
-    setQuickAccessoriesByType(nextMap);
-    try {
-      localStorage.setItem(QUICK_ACCESSORIES_BY_TYPE_STORAGE_KEY, JSON.stringify(nextMap));
-    } catch {}
-    void saveRecepcionPortalConfig("recepcion_accesorios_por_tipo", nextMap);
-  };
-
-  const parseAccesoriosString = (raw: string | undefined): string[] => {
-    if (!raw) return [];
-    const trimmed = raw.trim();
-    if (!trimmed || trimmed.toLowerCase().includes("sin accesorios")) return [];
-    return trimmed.split(/,\s*/).map((s) => s.trim()).filter(Boolean);
+    for (const key of writableKeys) {
+      delete nextMap[key];
+    }
+    persistQuickAccessoriesMap(nextMap);
   };
 
   const syncCrossEditFormFromTicket = (ticket: RecepcionTicket) => {
@@ -4863,15 +5122,45 @@ ${dictamen.accText}`;
                           </button>
                         </div>
 
-                        {/* Accesos directos personalizados guardados por tipo de componente */}
+                        {/* Accesos directos personalizados guardados por SKU / Modelo (o categoría) */}
                         <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t-2 border-dashed border-black text-[11px]">
-                          <span className="inline-flex items-center gap-1.5 mr-0.5">
+                          <span className="inline-flex items-center gap-1.5 mr-0.5 flex-wrap">
                             <span className="text-neutral-700 font-mono text-[10px] uppercase font-bold">
                               ACCESOS DIRECTOS:
                             </span>
-                            <span className="px-1.5 py-0.5 rounded-md bg-[#FFD23F] text-black border border-black font-mono text-[9px] font-black uppercase tracking-tight">
+                            <span
+                              className="px-1.5 py-0.5 rounded-md bg-[#FFD23F] text-black border border-black font-mono text-[9px] font-black uppercase tracking-tight"
+                              title={
+                                productAccessoryMeta.isProductScoped
+                                  ? `Accesos directos aislados para ${activeComponentLabel} (no afecta otros modelos)`
+                                  : `Accesos directos generales para ${activeComponentLabel}`
+                              }
+                            >
                               {activeComponentLabel}
                             </span>
+                            {detectedAccessorySubtypeLabel && (
+                              <span
+                                className="px-1.5 py-0.5 rounded-md bg-[#2A9D8F]/15 text-black border border-black/70 font-mono text-[9px] font-extrabold tracking-tight"
+                                title={
+                                  cachedWebEntry?.matchedTitle
+                                    ? `Detectado: ${cachedWebEntry.matchedTitle}`
+                                    : "Subtipo detectado automáticamente por modelo"
+                                }
+                              >
+                                {cachedWebEntry?.source && cachedWebEntry.source !== "heuristica"
+                                  ? `🌐 ${detectedAccessorySubtypeLabel}`
+                                  : detectedAccessorySubtypeLabel}
+                              </span>
+                            )}
+                            {!detectedAccessorySubtypeLabel &&
+                              cachedWebEntry?.matchedTitle && (
+                                <span
+                                  className="px-1.5 py-0.5 rounded-md bg-[#2A9D8F]/15 text-black border border-black/70 font-mono text-[9px] font-extrabold tracking-tight max-w-[220px] truncate"
+                                  title={cachedWebEntry.matchedTitle}
+                                >
+                                  🌐 Catálogo Nissei / Web
+                                </span>
+                              )}
                           </span>
 
                           {quickAccessories
@@ -5061,6 +5350,33 @@ ${dictamen.accText}`;
                             >
                               <Plus className="w-3 h-3 text-black" />
                               <span>Agregar acceso directo</span>
+                            </button>
+                          )}
+
+                          {productAccessoryMeta.isProductScoped && (
+                            <button
+                              type="button"
+                              disabled={isSearchingWebAccessories}
+                              onClick={() =>
+                                selectedTicket &&
+                                void fetchProductAccessoriesFromWeb(selectedTicket, {
+                                  forceRefresh: true,
+                                  silent: false,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-bold bg-[#FFFDF9] hover:bg-[#FFD23F] text-black border-2 border-black transition-all cursor-pointer shadow-[1px_1px_0px_#000] disabled:opacity-60"
+                              title={`Buscar en catálogo Nissei y en internet qué accesorios trae ${activeComponentLabel}`}
+                            >
+                              {isSearchingWebAccessories ? (
+                                <Loader2 className="w-3 h-3 animate-spin text-black" />
+                              ) : (
+                                <Globe className="w-3 h-3 text-black" />
+                              )}
+                              <span>
+                                {isSearchingWebAccessories
+                                  ? "Buscando..."
+                                  : "Buscar en Web"}
+                              </span>
                             </button>
                           )}
 
