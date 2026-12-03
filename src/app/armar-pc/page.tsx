@@ -3669,7 +3669,7 @@ export default function ArmarPcPresupuestadorPage() {
       if (
         currentRam &&
         currentRam.capacidadGb === 16 &&
-        !/\b2\s*X\s*\d+/i.test(`${currentRam.descripcion} ${currentRam.nombreWeb || ""}`) &&
+        (currentRam.ramSticks || 1) === 1 &&
         (currentRam.cantidad || 1) === 1
       ) {
         handleChangeCantidad(currentRam.sku, 1);
@@ -3680,9 +3680,7 @@ export default function ArmarPcPresupuestadorPage() {
       );
       const kit32 = ramCandidates.find((i) => (i.capacidadGb || 0) >= 32);
       const stick16 = ramCandidates.find(
-        (i) =>
-          i.capacidadGb === 16 &&
-          !/\b2\s*X\s*\d+/i.test(`${i.descripcion} ${i.nombreWeb || ""}`)
+        (i) => i.capacidadGb === 16 && (i.ramSticks || 1) === 1
       );
       if (stick16) {
         setSelectedComponents((prev) => [
@@ -6345,6 +6343,19 @@ export default function ArmarPcPresupuestadorPage() {
                           {item.ramType && item.ramType !== "UNIVERSAL" && (
                             <span className="text-[10px] sm:text-[11px] px-2 py-0.5 rounded bg-[#FAF6EE] text-black border border-black font-mono font-bold shadow-[1px_1px_0px_#000]">
                               {item.ramType}
+                            </span>
+                          )}
+                          {item.ramKitLabel && (
+                            <span
+                              className={`text-[10px] sm:text-[11px] px-2 py-0.5 rounded border border-black font-mono font-bold shadow-[1px_1px_0px_#000] ${
+                                (item.ramSticks ?? 1) > 1
+                                  ? "bg-[#FFD23F] text-black"
+                                  : "bg-[#FAF6EE] text-black"
+                              }`}
+                            >
+                              {(item.ramSticks ?? 1) > 1
+                                ? `${item.ramKitLabel} · ${item.ramSticks} Sticks`
+                                : `${item.ramKitLabel} · 1 Stick`}
                             </span>
                           )}
                           {item.esM2Nvme && (

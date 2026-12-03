@@ -43,6 +43,7 @@ import {
   OrdenMontajeReal
 } from "@/data/montajesData";
 import { getActiveUser } from "@/data/authData";
+import { detectRamKitInfo } from "@/data/compatibilidadPcData";
 import { consumeCloudSyncWarning } from "@/lib/cloudSync";
 import {
   saveWorkDraft,
@@ -1155,21 +1156,40 @@ export default function TecnicosDashboardPage() {
                   </span>
                 </div>
                 <div className="max-h-48 overflow-y-auto divide-y divide-black/10 border-2 border-black rounded-lg p-2.5 bg-[#FAF6EE] shadow-[2px_2px_0px_#000] space-y-1">
-                  {selectedOrderForDetail.componentes.map((c, i) => (
-                    <div key={i} className="text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-1 pt-1.5">
-                      <div className="truncate pr-2">
-                        <span className="inline-block text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-[#FFD23F] text-black border border-black mr-1.5 shadow-[1px_1px_0px_#000]">
-                          {c.categoria}
-                        </span>
-                        <span className="font-bold text-black" title={c.descripcion}>
-                          {formatearNombreComponenteBasico(c.descripcion, c.categoria)}
-                        </span>
+                  {selectedOrderForDetail.componentes.map((c, i) => {
+                    const ramKit =
+                      c.categoria === "RAM"
+                        ? detectRamKitInfo(c.descripcion)
+                        : null;
+                    const formattedSeriales = c.seriales
+                      ? c.seriales.includes("|")
+                        ? c.seriales
+                            .split(/\s*\|\s*/)
+                            .map((s, idx) => `S${idx + 1}: ${s.trim()}`)
+                            .join(" · ")
+                        : c.seriales
+                      : "";
+                    return (
+                      <div key={i} className="text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-1 pt-1.5">
+                        <div className="truncate pr-2">
+                          <span className="inline-block text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-[#FFD23F] text-black border border-black mr-1.5 shadow-[1px_1px_0px_#000]">
+                            {c.categoria}
+                          </span>
+                          {ramKit && ramKit.isKit && (
+                            <span className="inline-block text-[10px] font-mono font-black px-1.5 py-0.2 rounded bg-white text-black border border-black mr-1.5 shadow-[1px_1px_0px_#000]">
+                              {ramKit.label} · {ramKit.sticks} Sticks
+                            </span>
+                          )}
+                          <span className="font-bold text-black" title={c.descripcion}>
+                            {formatearNombreComponenteBasico(c.descripcion, c.categoria)}
+                          </span>
+                        </div>
+                        <div className="font-mono text-[11px] text-neutral-700 shrink-0 font-semibold">
+                          SKU: {c.sku} {formattedSeriales ? `· S/N: ${formattedSeriales}` : ""}
+                        </div>
                       </div>
-                      <div className="font-mono text-[11px] text-neutral-700 shrink-0 font-semibold">
-                        SKU: {c.sku} {c.seriales ? `· S/N: ${c.seriales}` : ""}
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 

@@ -26,6 +26,8 @@ import {
 import {
   enriquecerComponente,
   verificarCompatibilidadPC,
+  detectRamKitInfo,
+  RamKitInfo,
   ResultadoCompatibilidad,
   AlertaCompatibilidad,
   HardwarePresupuestoItem,
@@ -55,6 +57,8 @@ import {
   isRealSku,
   findSkuByUpc,
   normalizeUpcCode,
+  splitRamStickSerials,
+  joinRamStickSerials,
   formatMontajeWhatsAppMessage,
 } from "@/data/montajesData";
 import { setCloudSyncWarning } from "@/lib/cloudSync";
@@ -179,10 +183,15 @@ export default function NuevoIngresoMontajePage() {
   const [scannerTarget, setScannerTarget] = useState<
     | { mode: "nro_reg" }
     | { mode: "upc" }
-    | { mode: "new" }
-    | { mode: "row"; index: number }
+    | { mode: "new"; stickIndex?: number }
+    | { mode: "row"; index: number; stickIndex?: number }
     | null
   >(null);
+
+  const customRamKit = useMemo<RamKitInfo | null>(() => {
+    if (customCategory !== "RAM" && !/^MEM\b|DDR[45]/i.test(customDesc)) return null;
+    return detectRamKitInfo(customDesc);
+  }, [customCategory, customDesc]);
 
   // 3b. MOTOR INTELIGENTE DE COMPATIBILIDAD DE HARDWARE (ARMAR-PC)
   const enrichedComponents = useMemo<HardwarePresupuestoItem[]>(() => {
@@ -549,7 +558,13 @@ export default function NuevoIngresoMontajePage() {
       return false;
     }
 
-    const finalSerial = customSerial.trim() || "N/A";
+    const finalSerial =
+      customRamKit && customRamKit.sticks > 1
+        ? joinRamStickSerials(
+            splitRamStickSerials(customSerial, customRamKit.sticks),
+            customRamKit.sticks
+          )
+        : customSerial.trim() || "N/A";
 
     const newComponent: ComponenteMontaje = {
       sku: cleanSku,
@@ -669,10 +684,18 @@ export default function NuevoIngresoMontajePage() {
       return;
     }
 
+    const focusNewSerialInput = (stickIdx = 0) => {
+      if (customRamKit && customRamKit.isKit && customRamKit.sticks > 1) {
+        document.getElementById(`component-serial-stick-${stickIdx}`)?.focus();
+      } else {
+        document.getElementById("component-serial")?.focus();
+      }
+    };
+
     // 4b. UPC del componente -> Si autocompletó SKU y descripción, pasa a serial; si no, a SKU
     if (target.id === "component-upc") {
       if (customSku.trim() && customDesc.trim()) {
-        document.getElementById("component-serial")?.focus();
+        focusNewSerialInput(0);
       } else {
         document.getElementById("component-sku")?.focus();
       }
@@ -682,7 +705,7 @@ export default function NuevoIngresoMontajePage() {
     // 5. SKU del componente -> Si autocompletó, pasa a serial; si no, a descripción
     if (target.id === "component-sku") {
       if (customDesc.trim()) {
-        document.getElementById("component-serial")?.focus();
+        focusNewSerialInput(0);
       } else {
         document.getElementById("component-desc")?.focus();
       }
@@ -691,16 +714,41 @@ export default function NuevoIngresoMontajePage() {
 
     // 6. Descripción del componente -> Pasa a serial
     if (target.id === "component-desc") {
-      document.getElementById("component-serial")?.focus();
+      focusNewSerialInput(0);
       return;
     }
 
-    // 7. Serial del componente -> Intenta agregar componente y vuelve a UPC si se agregó
+    // 7a. Seriales por stick en formulario nuevo
+    if (target.id.startsWith("component-serial-stick-")) {
+      const stickIdx = Number(target.id.replace("component-serial-stick-", ""));
+      if (customRamKit && stickIdx >= 0 && stickIdx < customRamKit.sticks - 1) {
+        focusNewSerialInput(stickIdx + 1);
+      } else if (handleAddComponent()) {
+        setTimeout(() => {
+          document.getElementById("component-upc")?.focus();
+        }, 40);
+      }
+      return;
+    }
+
+    // 7b. Serial simple del componente -> Intenta agregar componente y vuelve a UPC si se agregó
     if (target.id === "component-serial") {
       if (handleAddComponent()) {
         setTimeout(() => {
           document.getElementById("component-upc")?.focus();
         }, 40);
+      }
+      return;
+    }
+
+    // 7c. Seriales por stick en filas de tabla (Enter salta al siguiente stick de la fila)
+    const rowStickMatch = target.id.match(/^row-(\d+)-stick-(\d+)$/);
+    if (rowStickMatch) {
+      const nextStickEl = document.getElementById(
+        `row-${rowStickMatch[1]}-stick-${Number(rowStickMatch[2]) + 1}`
+      );
+      if (nextStickEl) {
+        nextStickEl.focus();
       }
       return;
     }
@@ -1343,26 +1391,81 @@ export default function NuevoIngresoMontajePage() {
                     </datalist>
                   </div>
 
-                  {/* Serial / IMEI */}
+                  {/* Serial / IMEI (soporta múltiples sticks en Kits de RAM 2x8 / 2x16 / 2x32) */}
                   <div className="sm:col-span-7 md:col-span-8">
-                    <label className="text-xs sm:text-sm text-black font-heading font-extrabold block mb-1 font-mono">
-                      Serial Físico / IMEI (Opcional · vacío = N/A)
-                    </label>
-                    <div className="flex items-center gap-2">
-                      <input
-                        id="component-serial"
-                        type="text"
-                        value={customSerial}
-                        onChange={(e) => setCustomSerial(e.target.value)}
-                        placeholder="Escanear serial físico o dejar vacío (se asignará N/A)..."
-                        className="w-full min-w-0 text-sm font-mono bg-white border-2 border-black rounded-xl px-3.5 py-2.5 outline-none text-black shadow-[2px_2px_0px_#000]"
-                      />
-                      <ScanButton
-                        onClick={() => setScannerTarget({ mode: "new" })}
-                        icon="qr"
-                        title="Abrir cámara para escanear Código de Barras o código QR"
-                      />
+                    <div className="flex items-center justify-between gap-2 flex-wrap mb-1">
+                      <label className="text-xs sm:text-sm text-black font-heading font-extrabold font-mono">
+                        {customRamKit && customRamKit.isKit && customRamKit.sticks > 1
+                          ? `Seriales Físicos (${customRamKit.sticks} Sticks · vacío = N/A)`
+                          : "Serial Físico / IMEI (Opcional · vacío = N/A)"}
+                      </label>
+                      {customRamKit && (
+                        <span
+                          className={`text-[10px] font-mono font-black px-2 py-0.5 rounded border border-black shadow-[1px_1px_0px_#000] ${
+                            customRamKit.isKit
+                              ? "bg-[#FFD23F] text-black"
+                              : "bg-white text-black"
+                          }`}
+                        >
+                          {customRamKit.isKit
+                            ? `${customRamKit.label} · ${customRamKit.sticks} Sticks detectados`
+                            : `${customRamKit.label} · 1 Stick`}
+                        </span>
+                      )}
                     </div>
+                    {customRamKit && customRamKit.isKit && customRamKit.sticks > 1 ? (
+                      <div className="space-y-1.5">
+                        {splitRamStickSerials(customSerial, customRamKit.sticks).map(
+                          (stickVal, sIdx) => (
+                            <div key={sIdx} className="flex items-center gap-2">
+                              <span className="text-[11px] font-mono font-black px-2 py-2 rounded-lg bg-[#FFD23F] text-black border-2 border-black shrink-0 shadow-[1px_1px_0px_#000]">
+                                Stick {sIdx + 1}
+                              </span>
+                              <input
+                                id={`component-serial-stick-${sIdx}`}
+                                type="text"
+                                value={stickVal}
+                                onChange={(e) => {
+                                  const next = splitRamStickSerials(
+                                    customSerial,
+                                    customRamKit.sticks
+                                  );
+                                  next[sIdx] = e.target.value;
+                                  setCustomSerial(
+                                    joinRamStickSerials(next, customRamKit.sticks)
+                                  );
+                                }}
+                                placeholder={`Serial Stick ${sIdx + 1} (${customRamKit.perStickGb}GB)...`}
+                                className="w-full min-w-0 text-sm font-mono bg-white border-2 border-black rounded-xl px-3.5 py-2 outline-none text-black shadow-[2px_2px_0px_#000]"
+                              />
+                              <ScanButton
+                                onClick={() =>
+                                  setScannerTarget({ mode: "new", stickIndex: sIdx })
+                                }
+                                icon="qr"
+                                title={`Escanear serial del Stick ${sIdx + 1}`}
+                              />
+                            </div>
+                          )
+                        )}
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <input
+                          id="component-serial"
+                          type="text"
+                          value={customSerial}
+                          onChange={(e) => setCustomSerial(e.target.value)}
+                          placeholder="Escanear serial físico o dejar vacío (se asignará N/A)..."
+                          className="w-full min-w-0 text-sm font-mono bg-white border-2 border-black rounded-xl px-3.5 py-2.5 outline-none text-black shadow-[2px_2px_0px_#000]"
+                        />
+                        <ScanButton
+                          onClick={() => setScannerTarget({ mode: "new" })}
+                          icon="qr"
+                          title="Abrir cámara para escanear Código de Barras o código QR"
+                        />
+                      </div>
+                    )}
                   </div>
 
                   {/* Botón Agregar */}
@@ -1641,6 +1744,21 @@ export default function NuevoIngresoMontajePage() {
                                     {enrichedComponents[index].ramType}
                                   </span>
                                 )}
+                                {enrichedComponents[index].categoria === "RAM" &&
+                                  (enrichedComponents[index].ramKitLabel ||
+                                    enrichedComponents[index].capacidadGb) && (
+                                    <span
+                                      className={`text-[10px] font-mono px-1.5 py-0.5 rounded border border-black font-bold ${
+                                        (enrichedComponents[index].ramSticks ?? 1) > 1
+                                          ? "bg-[#FFD23F] text-black"
+                                          : "bg-[#FAF6EE] text-black"
+                                      }`}
+                                    >
+                                      {(enrichedComponents[index].ramSticks ?? 1) > 1
+                                        ? `${enrichedComponents[index].ramKitLabel} · ${enrichedComponents[index].ramSticks} Sticks`
+                                        : `1x${enrichedComponents[index].ramPerStickGb || enrichedComponents[index].capacidadGb}GB · 1 Stick`}
+                                    </span>
+                                  )}
                                 {enrichedComponents[index].categoria === "GABINETE" && (
                                   <span
                                     className={`text-[10px] font-mono px-1.5 py-0.5 rounded border border-black font-bold ${
@@ -1665,27 +1783,90 @@ export default function NuevoIngresoMontajePage() {
                               </div>
                             )}
                           </td>
-                          <td className="py-3 px-3.5 min-w-[200px]">
-                            <div className="flex items-center gap-2">
-                              <input
-                                type="text"
-                                value={item.seriales}
-                                onChange={(e) => handleUpdateComponentField(index, "seriales", e.target.value)}
-                                onBlur={(e) => {
-                                  if (!e.target.value.trim()) {
-                                    handleUpdateComponentField(index, "seriales", "N/A");
-                                  }
-                                }}
-                                placeholder="N/A o escanee serial..."
-                                className="w-full min-w-0 text-sm font-mono border-2 border-black rounded-lg px-2.5 py-1.5 bg-white text-black font-bold outline-none shadow-[1px_1px_0px_#000]"
-                              />
-                              <ScanButton
-                                onClick={() => setScannerTarget({ mode: "row", index })}
-                                icon="barcode"
-                                compact
-                                title="Escanear QR o Código de barras con cámara"
-                              />
-                            </div>
+                          <td className="py-3 px-3.5 min-w-[230px]">
+                            {(() => {
+                              const rowSticks =
+                                enrichedComponents[index]?.ramSticks ??
+                                (item.categoria === "RAM"
+                                  ? detectRamKitInfo(item.descripcion)?.sticks ?? 1
+                                  : 1);
+                              const rowPerStickGb =
+                                enrichedComponents[index]?.ramPerStickGb ??
+                                (item.categoria === "RAM"
+                                  ? detectRamKitInfo(item.descripcion)?.perStickGb
+                                  : undefined);
+
+                              if (rowSticks > 1) {
+                                const stickSerials = splitRamStickSerials(
+                                  item.seriales,
+                                  rowSticks
+                                );
+                                return (
+                                  <div className="space-y-1.5">
+                                    {stickSerials.map((stickVal, sIdx) => (
+                                      <div key={sIdx} className="flex items-center gap-1.5">
+                                        <span className="text-[10px] font-mono font-black px-1.5 py-1 rounded bg-[#FFD23F] text-black border border-black shrink-0">
+                                          S{sIdx + 1}
+                                        </span>
+                                        <input
+                                          id={`row-${index}-stick-${sIdx}`}
+                                          type="text"
+                                          value={stickVal}
+                                          onChange={(e) => {
+                                            const nextSticks = [...stickSerials];
+                                            nextSticks[sIdx] = e.target.value;
+                                            handleUpdateComponentField(
+                                              index,
+                                              "seriales",
+                                              joinRamStickSerials(nextSticks, rowSticks)
+                                            );
+                                          }}
+                                          placeholder={`Stick ${sIdx + 1}${rowPerStickGb ? ` (${rowPerStickGb}GB)` : ""}...`}
+                                          className="w-full min-w-0 text-xs sm:text-sm font-mono border-2 border-black rounded-lg px-2 py-1 bg-white text-black font-bold outline-none shadow-[1px_1px_0px_#000]"
+                                        />
+                                        <ScanButton
+                                          onClick={() =>
+                                            setScannerTarget({
+                                              mode: "row",
+                                              index,
+                                              stickIndex: sIdx,
+                                            })
+                                          }
+                                          icon="barcode"
+                                          compact
+                                          title={`Escanear serial Stick ${sIdx + 1}`}
+                                        />
+                                      </div>
+                                    ))}
+                                  </div>
+                                );
+                              }
+
+                              return (
+                                <div className="flex items-center gap-2">
+                                  <input
+                                    type="text"
+                                    value={item.seriales}
+                                    onChange={(e) =>
+                                      handleUpdateComponentField(index, "seriales", e.target.value)
+                                    }
+                                    onBlur={(e) => {
+                                      if (!e.target.value.trim()) {
+                                        handleUpdateComponentField(index, "seriales", "N/A");
+                                      }
+                                    }}
+                                    placeholder="N/A o escanee serial..."
+                                    className="w-full min-w-0 text-sm font-mono border-2 border-black rounded-lg px-2.5 py-1.5 bg-white text-black font-bold outline-none shadow-[1px_1px_0px_#000]"
+                                  />
+                                  <ScanButton
+                                    onClick={() => setScannerTarget({ mode: "row", index })}
+                                    icon="barcode"
+                                    compact
+                                    title="Escanear QR o Código de barras con cámara"
+                                  />
+                                </div>
+                              );
+                            })()}
                           </td>
                           <td className="py-3 px-3 text-right">
                             <button
@@ -1997,7 +2178,40 @@ export default function NuevoIngresoMontajePage() {
             } else if (scannerTarget?.mode === "upc") {
               handleUpcChange(code, formatLabel);
             } else if (scannerTarget?.mode === "row") {
-              handleUpdateComponentField(scannerTarget.index, "seriales", code);
+              if (scannerTarget.stickIndex !== undefined) {
+                const rowItem = components[scannerTarget.index];
+                const stickCount =
+                  enrichedComponents[scannerTarget.index]?.ramSticks ??
+                  (rowItem ? detectRamKitInfo(rowItem.descripcion)?.sticks : 1) ??
+                  2;
+                const nextSticks = splitRamStickSerials(
+                  rowItem?.seriales,
+                  stickCount
+                );
+                nextSticks[scannerTarget.stickIndex] = code;
+                handleUpdateComponentField(
+                  scannerTarget.index,
+                  "seriales",
+                  joinRamStickSerials(nextSticks, stickCount)
+                );
+              } else {
+                handleUpdateComponentField(scannerTarget.index, "seriales", code);
+              }
+            } else if (
+              scannerTarget?.mode === "new" &&
+              scannerTarget.stickIndex !== undefined &&
+              customRamKit &&
+              customRamKit.sticks > 1
+            ) {
+              const nextSticks = splitRamStickSerials(
+                customSerial,
+                customRamKit.sticks
+              );
+              nextSticks[scannerTarget.stickIndex] = code;
+              setCustomSerial(joinRamStickSerials(nextSticks, customRamKit.sticks));
+              setSkuMatchNotice(
+                `Serial Stick ${scannerTarget.stickIndex + 1} escaneado (${formatLabel}): ${code}`
+              );
             } else {
               setCustomSerial(code);
               setSkuMatchNotice(`Serial escaneado (${formatLabel}): ${code}`);

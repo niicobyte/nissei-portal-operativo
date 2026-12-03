@@ -19,6 +19,176 @@ export interface ComponenteMontaje {
     | "OTROS";
 }
 
+export interface RamKitInfo {
+  sticks: number;
+  perStickGb: number;
+  totalGb: number;
+  isKit: boolean;
+  label: string;
+}
+
+const VALID_RAM_STICK_GB = new Set([2, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128]);
+
+/**
+ * Extrae capacidad en GB (ej. 16GB -> 16, 512GB -> 512, 1TB -> 1000, 2TB -> 2000).
+ */
+export function detectCapacityGb(upperDesc: string): number | undefined {
+  const tbMatch = upperDesc.match(/\b(\d+(?:\.\d+)?)\s*TB\b/i);
+  if (tbMatch) {
+    return Math.round(Number(tbMatch[1]) * 1000);
+  }
+  const gbMatches = Array.from(upperDesc.matchAll(/\b(\d+)\s*GB\b/gi)).map((m) =>
+    Number(m[1])
+  );
+  if (gbMatches.length > 0) {
+    return Math.max(...gbMatches);
+  }
+  return undefined;
+}
+
+/**
+ * Detecta si una descripción de RAM corresponde a un kit multi-stick (ej. 2x8, 2x16, 2x32, 4x16)
+ * tanto por notación explícita como por códigos de parte de fabricante (Crucial, Kingston, Corsair, G.Skill, XPG).
+ */
+export function detectRamKitInfo(descripcion?: string | null): RamKitInfo | null {
+  const raw = String(descripcion || "")
+    .replace(/&quot;/gi, '"')
+    .replace(/&amp;/gi, "&")
+    .trim()
+    .toUpperCase();
+  if (!raw) return null;
+
+  const buildResult = (sticks: number, perStickGb: number): RamKitInfo => {
+    const cleanSticks = Math.max(1, sticks);
+    const totalGb = cleanSticks * perStickGb;
+    const isKit = cleanSticks > 1;
+    return {
+      sticks: cleanSticks,
+      perStickGb,
+      totalGb,
+      isKit,
+      label: isKit ? `Kit ${cleanSticks}x${perStickGb}GB` : `1x${perStickGb}GB`,
+    };
+  };
+
+  // 1. Patrón explícito: (2X32G), (2X16GB), (2X8), 2x24GB, 4x16GB, (1X16), etc.
+  const sanitizedForMx = raw.replace(/\b(?:PCIE|PCI-E|GEN)\s*\d+\s*X\s*\d+\b/gi, " ");
+  const explicitMatches = Array.from(
+    sanitizedForMx.matchAll(
+      /(?:^|[^A-Z0-9])([1248])\s*X\s*(\d{1,3})\s*(?:GB|G)?(?=$|[^A-Z0-9])/g
+    )
+  );
+  for (const m of explicitMatches) {
+    const sticks = Number(m[1]);
+    const perStickGb = Number(m[2]);
+    if (VALID_RAM_STICK_GB.has(perStickGb)) {
+      return buildResult(sticks, perStickGb);
+    }
+  }
+
+  // 2. Códigos de parte de fabricante cuando la descripción omite "(2X...)"
+  const crucialMatch = raw.match(/\bC[PT]([24])K(\d{1,3})G/);
+  if (crucialMatch) {
+    const sticks = Number(crucialMatch[1]);
+    const perStickGb = Number(crucialMatch[2]);
+    if (VALID_RAM_STICK_GB.has(perStickGb)) {
+      return buildResult(sticks, perStickGb);
+    }
+  }
+
+  const kingstonMatch = raw.match(/\b(?:KF|HX)[A-Z0-9]*K([24])[/-](\d{1,3})\b/);
+  if (kingstonMatch) {
+    const sticks = Number(kingstonMatch[1]);
+    const totalGb = Number(kingstonMatch[2]);
+    const perStickGb = totalGb / sticks;
+    if (VALID_RAM_STICK_GB.has(perStickGb)) {
+      return buildResult(sticks, perStickGb);
+    }
+  }
+
+  const corsairMatch = raw.match(/\bCM[A-Z](\d{1,3})GX[45]M([124])/);
+  if (corsairMatch) {
+    const totalGb = Number(corsairMatch[1]);
+    const sticks = Number(corsairMatch[2]);
+    const perStickGb = totalGb / sticks;
+    if (VALID_RAM_STICK_GB.has(perStickGb)) {
+      return buildResult(sticks, perStickGb);
+    }
+  }
+
+  const gskillGxMatch = raw.match(
+    /\bF[45]-\d{4}[A-Z0-9-]*?[A-Z](\d{1,3})GX([124])\b/
+  );
+  if (gskillGxMatch) {
+    const perStickGb = Number(gskillGxMatch[1]);
+    const sticks = Number(gskillGxMatch[2]);
+    if (VALID_RAM_STICK_GB.has(perStickGb)) {
+      return buildResult(sticks, perStickGb);
+    }
+  }
+
+  const gskillSdMatch = raw.match(/\bF[45]-\d{4}C\d{2}([SDQ])-(\d{1,3})G/);
+  if (gskillSdMatch) {
+    const code = gskillSdMatch[1];
+    const sticks = code === "Q" ? 4 : code === "D" ? 2 : 1;
+    const totalGb = Number(gskillSdMatch[2]);
+    const perStickGb = totalGb / sticks;
+    if (VALID_RAM_STICK_GB.has(perStickGb)) {
+      return buildResult(sticks, perStickGb);
+    }
+  }
+
+  const xpgMatch = raw.match(/\bAX[45]U\d{4}C\d{2}(\d{1,3})G-D[A-Z0-9]+\b/);
+  if (xpgMatch) {
+    const perStickGb = Number(xpgMatch[1]);
+    if (VALID_RAM_STICK_GB.has(perStickGb)) {
+      return buildResult(2, perStickGb);
+    }
+  }
+
+  // 3. Módulo único por defecto según capacidad en GB
+  const gbCap = detectCapacityGb(raw);
+  if (gbCap && VALID_RAM_STICK_GB.has(gbCap)) {
+    return buildResult(1, gbCap);
+  }
+
+  return null;
+}
+
+/**
+ * Divide el campo seriales ("SN1 | SN2") en un arreglo de longitud `stickCount` para edición por stick.
+ */
+export function splitRamStickSerials(
+  rawSeriales: string | undefined,
+  stickCount: number
+): string[] {
+  const count = Math.max(1, stickCount);
+  const raw = String(rawSeriales || "").trim();
+  const parts = raw ? raw.split(/\s*\|\s*/) : [];
+  return Array.from({ length: count }, (_, idx) => {
+    const val = (parts[idx] || "").trim();
+    return val.toUpperCase() === "N/A" ? "" : val;
+  });
+}
+
+/**
+ * Une los seriales editados de múltiples sticks ("SN1 | SN2"), devolviendo "N/A" si todos están vacíos.
+ */
+export function joinRamStickSerials(
+  stickValues: string[],
+  stickCount: number
+): string {
+  const count = Math.max(1, stickCount);
+  const normalized = Array.from({ length: count }, (_, idx) => {
+    const val = String(stickValues[idx] || "").trim();
+    return !val || val.toUpperCase() === "N/A" ? "" : val;
+  });
+  if (normalized.every((v) => !v)) {
+    return "N/A";
+  }
+  return normalized.map((v) => v || "N/A").join(" | ");
+}
+
 export interface OrdenMontajeReal {
   id: string; // Ej: "MNT-966565"
   nro_reg: string; // Nro. Registro / Interno
@@ -1898,9 +2068,11 @@ export function formatearNombreComponenteBasico(raw: string, categoria?: string)
       categoria !== "NOTEBOOK")
   ) {
     const ddr = (s.match(/DDR[45]/i)?.[0] || "").toUpperCase();
-    const kitMatch = s.match(/(\d+\s*GB)\s*\(\s*2X\s*\d+\s*G(?:B)?\s*\)/i);
-    const cap = kitMatch
-      ? kitMatch[0].toUpperCase().replace(/\s+/g, "")
+    const kitInfo = detectRamKitInfo(s);
+    const cap = kitInfo
+      ? kitInfo.isKit
+        ? `${kitInfo.totalGb}GB (${kitInfo.sticks}x${kitInfo.perStickGb}GB)`
+        : `${kitInfo.totalGb}GB`
       : s.match(/\b\d+\s*GB\b/i)?.[0]?.toUpperCase().replace(/\s+/, "") || "";
     const mhzMatch = s.match(/\b(\d{4})\s*MHz\b/i) || s.match(/\/(\d{4})(?:MHZ)?\b/i);
     const mhz = mhzMatch ? `${mhzMatch[1]}MHz` : "";
@@ -1924,11 +2096,11 @@ export function formatearNombreComponenteBasico(raw: string, categoria?: string)
     const marca = marcaMap[marcaRaw.toUpperCase()] || marcaRaw;
     const modeloRaw =
       s.match(
-        /\b(FURY\s+BEAST|BEAST|GAMMIX\s+D\d+|LANCER\s+BLADE|LANCER|VENGEANCE\s+LPX|VENGEANCE|RIPJAWS|T-FORCE|FIT\s+V|PREMIER|ARMAX)\b/i
+        /\b(FURY\s+BEAST|FURY\s+RENEGADE|RENEGADE|BEAST|GAMMIX\s+D\d+|SPECTRIX\s+D\d+|LANCER\s+BLADE|LANCER|VENGEANCE\s+LPX|VENGEANCE|TRIDENT\s+Z|FLARE\s+X5|SNIPER\s+X|RIPJAWS|T-FORCE|VULCAN|FIT\s+V|PREMIER|ARMAX|ARES|DRAGONFLY|VIPER|PRO)\b/i
       )?.[0] || "";
     const modelo = modeloRaw
       ? modeloRaw.replace(/\w\S*/g, (w) =>
-          w.toUpperCase() === "LPX" || /^D\d+$/i.test(w) || w.toUpperCase() === "V"
+          /^(LPX|X5|Z)$/i.test(w) || /^D\d+G?$/i.test(w) || w.toUpperCase() === "V"
             ? w.toUpperCase()
             : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()
         )

@@ -1,6 +1,14 @@
 // Motor Inteligente de Compatibilidad y Catálogo de Presupuestos de PC - NISSEI Taller de Montajes
-import { CATALOGO_MONTAJE_PC, ComponenteMontaje } from "./montajesData";
+import {
+  CATALOGO_MONTAJE_PC,
+  ComponenteMontaje,
+  detectCapacityGb,
+  detectRamKitInfo,
+  type RamKitInfo,
+} from "./montajesData";
 import catalogoNisseiRaw from "./catalogoNisseiHardware.json";
+
+export { detectRamKitInfo, type RamKitInfo };
 
 export type SocketType = "LGA1700" | "LGA1851" | "AM4" | "AM5" | "LGA1200" | "LGA1151" | "UNIVERSAL";
 export type MemoryType = "DDR4" | "DDR5" | "UNIVERSAL";
@@ -29,6 +37,10 @@ export interface HardwarePresupuestoItem {
   verificadoWeb?: boolean;
   socket?: SocketType;
   ramType?: MemoryType;
+  ramSticks?: number;
+  ramPerStickGb?: number;
+  ramKitLabel?: string;
+  mbRamSlots?: number;
   tdpWatts?: number;
   hasIGpu?: boolean;
   includesCooler?: boolean;
@@ -73,19 +85,21 @@ function detectBrandFromText(upperDesc: string): string | undefined {
 }
 
 /**
- * Extrae capacidad en GB (ej. 16GB -> 16, 512GB -> 512, 1TB -> 1000, 2TB -> 2000)
+ * Infiere cantidad de ranuras DIMM físicas de una placa madre (2 vs 4 slots).
  */
-function detectCapacityGb(upperDesc: string): number | undefined {
-  const tbMatch = upperDesc.match(/\b(\d+(?:\.\d+)?)\s*TB\b/i);
-  if (tbMatch) {
-    return Math.round(Number(tbMatch[1]) * 1000);
+export function inferMotherboardRamSlots(descripcion?: string | null): number {
+  const upper = String(descripcion || "").toUpperCase();
+  if (!upper) return 4;
+  if (/\b4\s*(?:X\s*)?(?:DDR[45]|DIMM)\b/.test(upper)) return 4;
+  if (
+    /\b2\s*(?:X\s*)?(?:DDR[45]|DIMM)\b/.test(upper) ||
+    upper.includes("MINI-ITX") ||
+    /\bITX\b/.test(upper) ||
+    /\b(H410|H510|H610|H810|A320|A520|A620M-HDV|A620M-E|B650M-B|B650M-H)\b/.test(upper)
+  ) {
+    return 2;
   }
-  const gbMatches = Array.from(upperDesc.matchAll(/\b(\d+)\s*GB\b/gi)).map((m) => Number(m[1]));
-  if (gbMatches.length > 0) {
-    // Tomar el valor típico de capacidad (evitando números pequeños de caché o VRAM si es SSD)
-    return Math.max(...gbMatches);
-  }
-  return undefined;
+  return 4;
 }
 
 export function detectarPerfilComponente(
@@ -465,6 +479,10 @@ export function enriquecerComponente(
 
   let socket: SocketType | undefined;
   let ramType: MemoryType | undefined;
+  let ramSticks: number | undefined;
+  let ramPerStickGb: number | undefined;
+  let ramKitLabel: string | undefined;
+  let mbRamSlots: number | undefined;
   let tdpWatts = 0;
   let hasIGpu = true;
   let includesCooler = true;
@@ -568,6 +586,7 @@ export function enriquecerComponente(
 
   // 2. PLACAS MADRE
   if (cat === "PLACA_MADRE") {
+    mbRamSlots = inferMotherboardRamSlots(d);
     if (d.includes("E-ATX") || d.includes("EATX")) {
       formFactor = "EATX";
     } else if (d.includes("MINI-ITX") || d.includes("ITX")) {
@@ -626,6 +645,13 @@ export function enriquecerComponente(
       ramType = "DDR5";
     } else {
       ramType = "DDR4";
+    }
+    const kitInfo = detectRamKitInfo(d);
+    if (kitInfo) {
+      ramSticks = kitInfo.sticks;
+      ramPerStickGb = kitInfo.perStickGb;
+      ramKitLabel = kitInfo.label;
+      capacidadGb = kitInfo.totalGb;
     }
   }
 
@@ -801,6 +827,10 @@ export function enriquecerComponente(
     precioUsd,
     socket,
     ramType,
+    ramSticks,
+    ramPerStickGb,
+    ramKitLabel,
+    mbRamSlots,
     tdpWatts,
     hasIGpu,
     includesCooler,
@@ -830,10 +860,27 @@ const montajesAdicionales = CATALOGO_MONTAJE_PC
   .map(enriquecerComponente);
 
 export const CATALOGO_PRESUPUESTO_OFICIAL: HardwarePresupuestoItem[] = [
-  ...(catalogoNisseiRaw as unknown as HardwarePresupuestoItem[]).map((item) => ({
-    ...item,
-    garantiaMeses: 3,
-  })),
+  ...(catalogoNisseiRaw as unknown as HardwarePresupuestoItem[]).map((item) => {
+    const kitInfo =
+      item.categoria === "RAM" ? detectRamKitInfo(item.descripcion) : null;
+    const mbRamSlots =
+      item.categoria === "PLACA_MADRE"
+        ? item.mbRamSlots || inferMotherboardRamSlots(item.descripcion)
+        : item.mbRamSlots;
+    return {
+      ...item,
+      ...(kitInfo
+        ? {
+            ramSticks: kitInfo.sticks,
+            ramPerStickGb: kitInfo.perStickGb,
+            ramKitLabel: kitInfo.label,
+            capacidadGb: kitInfo.totalGb,
+          }
+        : {}),
+      ...(mbRamSlots ? { mbRamSlots } : {}),
+      garantiaMeses: 3,
+    };
+  }),
   ...montajesAdicionales,
   // Cooler stock estándar (incluido en caja con procesadores que traen cooler de fábrica)
   {
@@ -966,6 +1013,27 @@ export function verificarCompatibilidadPC(
         detalle: "Se han agregado módulos DDR4 y DDR5 al mismo tiempo. Una placa madre solo admite una tecnología de memoria.",
         categoriaTarget: "RAM",
         accionSugerida: "Homogeneizar tipo de memoria RAM",
+        accionTipo: "CAMBIAR_TAB",
+      });
+    }
+
+    // Verificar si la cantidad de sticks físicos (considerando kits 2x/4x) excede las ranuras DIMM de la placa madre
+    const totalPhysicalSticks = rams.reduce(
+      (acc, r) =>
+        acc +
+        (r.ramSticks || detectRamKitInfo(r.descripcion)?.sticks || 1) *
+          (r.cantidad || 1),
+      0
+    );
+    const mbSlots =
+      mb?.mbRamSlots || (mb ? inferMotherboardRamSlots(mb.descripcion) : undefined);
+    if (mb && mbSlots && totalPhysicalSticks > mbSlots) {
+      alertas.push({
+        tipo: "ERROR",
+        titulo: `Exceso de Sticks de RAM (${totalPhysicalSticks} módulos vs ${mbSlots} ranuras)`,
+        detalle: `Se seleccionaron ${totalPhysicalSticks} sticks físicos de memoria RAM (incluyendo kits), pero la placa madre (${mb.nombreWeb || mb.descripcion}) dispone únicamente de ${mbSlots} ranuras DIMM físicas.`,
+        categoriaTarget: "RAM",
+        accionSugerida: `Ajustar RAM o elegir placa de 4 ranuras`,
         accionTipo: "CAMBIAR_TAB",
       });
     }
@@ -1156,13 +1224,21 @@ export function verificarCompatibilidadPC(
   // 8. SUGERENCIA PRO: DUAL CHANNEL Y CAPACIDAD ÓPTIMA EN MEMORIA RAM
   // =========================================================================
   if (rams.length > 0) {
-    const totalModulos = rams.reduce((acc, r) => acc + (r.cantidad || 1), 0);
+    const totalModulos = rams.reduce(
+      (acc, r) =>
+        acc +
+        (r.ramSticks || detectRamKitInfo(r.descripcion)?.sticks || 1) *
+          (r.cantidad || 1),
+      0
+    );
     const totalRamGb = rams.reduce(
       (acc, r) => acc + (r.capacidadGb || 8) * (r.cantidad || 1),
       0
     );
     const firstRamDesc = `${rams[0].descripcion} ${rams[0].nombreWeb || ""}`;
-    const isAlreadyDualKit = /\b2\s*X\s*\d+\s*G(?:B)?\b|\bKIT\s+2\b/i.test(firstRamDesc);
+    const isAlreadyDualKit =
+      totalModulos >= 2 ||
+      Boolean(detectRamKitInfo(firstRamDesc)?.isKit);
 
     if (totalModulos === 1 && !isAlreadyDualKit) {
       alertas.push({
