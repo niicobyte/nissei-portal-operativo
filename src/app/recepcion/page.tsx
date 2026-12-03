@@ -499,11 +499,11 @@ function resolveDictamenRecepcion(
   const msgRaw = (mensaje || "").trim();
   const estadoConfig = getEstadoVisualConfig(estadoActual);
 
-  let detalleTexto = msgRaw;
+  let detalleTexto = formatSatiSentenceCase(msgRaw);
   let accText = (accesorios || "").trim();
   if (!accText && msgRaw.includes("Accesorios:")) {
     const parts = msgRaw.split(/Accesorios:/i);
-    detalleTexto = parts[0].trim();
+    detalleTexto = formatSatiSentenceCase(parts[0].trim());
     accText = parts[1].trim();
   }
   if (!accText || accText.toLowerCase() === "sin accesorios") {
@@ -1042,7 +1042,7 @@ export default function RecepcionDashboardPage() {
 
       const pending = pendingModalDraftRef.current;
       if (pending && pending.idOrden === selectedTicket.idOrden) {
-        setModalMensaje(pending.modalMensaje);
+        setModalMensaje(formatSatiSentenceCase(pending.modalMensaje));
         setModalDictamenTipo(pending.modalDictamenTipo || selectedTicket.dictamenTipo || "AUTO");
         setModalAccessoriesList(pending.modalAccessoriesList);
         setModalAccesorios(pending.modalAccessoriesList.join(", "));
@@ -1077,7 +1077,7 @@ export default function RecepcionDashboardPage() {
         accRaw = parts[1].trim();
       }
 
-      setModalMensaje(cleanMsg);
+      setModalMensaje(formatSatiSentenceCase(cleanMsg));
       setModalDictamenTipo(selectedTicket.dictamenTipo || "AUTO");
       setModalAccesorios(accRaw);
       setModalAccessoriesList(parseAccesoriosString(accRaw));
@@ -1314,10 +1314,14 @@ export default function RecepcionDashboardPage() {
         if (matched) {
           // Si la orden tiene edición manual o draft pendiente, respetarlo; de lo contrario usar mensaje enriquecido
           const cdeMsg = (matched.mensaje || "").trim();
+          const formattedCdeMsg = formatSatiSentenceCase(cdeMsg);
           const draftMsg = (draft.modalMensaje || "").trim();
           const shouldUseDraftMsg =
             Boolean(matched.mensajeEditadoManualmente) ||
-            Boolean(draftMsg && (!cdeMsg || draftMsg === cdeMsg || !matched.idOrdenCde));
+            Boolean(
+              draftMsg &&
+                (!cdeMsg || draftMsg === cdeMsg || draftMsg === formattedCdeMsg || !matched.idOrdenCde)
+            );
 
           const draftAccList =
             Array.isArray(draft.modalAccessoriesList) && draft.modalAccessoriesList.length > 0
@@ -1326,7 +1330,7 @@ export default function RecepcionDashboardPage() {
 
           pendingModalDraftRef.current = {
             idOrden: matched.idOrden,
-            modalMensaje: shouldUseDraftMsg && draftMsg ? draftMsg : (matched.mensaje || cdeMsg),
+            modalMensaje: shouldUseDraftMsg && draftMsg ? formatSatiSentenceCase(draftMsg) : formattedCdeMsg,
             modalDictamenTipo: draft.modalDictamenTipo || matched.dictamenTipo || "AUTO",
             modalAccessoriesList: draftAccList,
             modalNewAccessory: draft.modalNewAccessory || "",
@@ -2105,8 +2109,17 @@ ${dictamen.accText}`;
     // Si el mensaje, accesorios, ubicación, técnico o dictamen en el modal fueron modificados, guardarlos antes de notificar
     let currentTicket = ticket;
     if (selectedTicket && selectedTicket.idOrden === ticket.idOrden) {
+      const ticketRawMsg = ticket.mensaje || "";
+      const ticketCleanMsg =
+        !ticket.accesorios && ticketRawMsg.includes("Accesorios:")
+          ? ticketRawMsg.split(/Accesorios:/i)[0].trim()
+          : ticketRawMsg;
+      const formattedTicketMsg = formatSatiSentenceCase(ticketCleanMsg);
+      const modalMsgChanged =
+        modalMensaje !== formattedTicketMsg && modalMensaje !== ticketRawMsg;
+
       if (
-        modalMensaje !== ticket.mensaje ||
+        modalMsgChanged ||
         accFinal !== (ticket.accesorios || "") ||
         modalUbicacion.trim() !== (ticket.ubicacion || "") ||
         modalTecnico.trim() !== (ticket.tecnico || "") ||
@@ -2120,7 +2133,7 @@ ${dictamen.accText}`;
           ubicacion: modalUbicacion.trim(),
           tecnico: modalTecnico.trim(),
           dictamenTipo: modalDictamenTipo,
-          mensajeEditadoManualmente: true,
+          mensajeEditadoManualmente: Boolean(ticket.mensajeEditadoManualmente || modalMsgChanged),
           idOrdenCde: ticket.idOrdenCde,
         });
         const cdeTickets = getStoredCdeTickets();

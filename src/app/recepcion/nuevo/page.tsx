@@ -28,6 +28,7 @@ import { AuthBadge } from "@/components/common/AuthBadge";
 import { AuthGuard } from "@/components/common/AuthGuard";
 import { CleanDatePicker } from "@/components/common/CleanDatePicker";
 import { UbicacionCascadaSelector } from "@/components/common/UbicacionCascadaSelector";
+import { formatSatiSentenceCase } from "@/lib/crossMatch";
 
 export default function NuevoIngresoRetornoPage() {
   const router = useRouter();
@@ -194,7 +195,7 @@ export default function NuevoIngresoRetornoPage() {
         const parts = msgSource.split(/Accesorios:/i);
         const det = parts[0].trim();
         if (det) {
-          setTechnicalDetails(det);
+          setTechnicalDetails(formatSatiSentenceCase(det));
         }
         // 10. Accesorios
         if (parts[1]) {
