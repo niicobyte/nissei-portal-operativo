@@ -1724,7 +1724,7 @@ export default function ArmarPcPresupuestadorPage() {
     const consumoTotalWatts = cpuWatts + gpuWatts + 60;
     const fuenteRecomendadaWatts = Math.max(
       Math.ceil((consumoTotalWatts * 1.3) / 50) * 50,
-      gpu?.recomendadoPsuWatts || 500,
+      gpu?.recomendadoPsuWatts || 300,
       tier === "IA_DEEP_LEARNING" || tier === "GAMING_EXTREMO_4K"
         ? 750
         : tier === "ARQUITECTURA_3D" || tier === "EDICION_CREATOR"
@@ -1769,7 +1769,7 @@ export default function ArmarPcPresupuestadorPage() {
       }
     }
 
-    if (!psu && !(gabinete?.isKitOficina && !gpu && (gabinete.fuenteIncluidaWatts || 200) >= consumoTotalWatts)) {
+    if (!psu && !(gabinete?.isKitOficina && (!gpu || gpu.requiresPciePowerConnector === false) && (gabinete.fuenteIncluidaWatts || 200) >= consumoTotalWatts)) {
       faltantes.push(`Fuente de Poder certificada de ${fuenteRecomendadaWatts}W+ en stock`);
     }
 
@@ -3262,9 +3262,11 @@ export default function ArmarPcPresupuestadorPage() {
     if (item.categoria === "GABINETE") {
       const hasLiquidCooler = currentCooler && (currentCooler.isAioLiquid || /WATER|LIQUID|L[IÍ]QUIDO|AIO|360|240/i.test(`${currentCooler.descripcion} ${currentCooler.nombreWeb || ""}`));
       const needs360 = currentCooler && (currentCooler.radiatorSizeMm === 360 || /360/i.test(`${currentCooler.descripcion} ${currentCooler.nombreWeb || ""}`));
-      const hasGpu = Boolean(currentGpu);
+      const hasGpuRequiringPcie = Boolean(
+        currentGpu && currentGpu.requiresPciePowerConnector !== false
+      );
 
-      if ((hasLiquidCooler || hasGpu) && item.isKitOficina) {
+      if ((hasLiquidCooler || hasGpuRequiringPcie) && item.isKitOficina) {
         return false;
       }
       if (needs360 && (item.maxRadiatorMm !== undefined && item.maxRadiatorMm < 360)) {
@@ -3760,7 +3762,7 @@ export default function ArmarPcPresupuestadorPage() {
                   currentGabinete,
                   currentMb,
                   cl,
-                  Boolean(currentGpu)
+                  Boolean(currentGpu && currentGpu.requiresPciePowerConnector !== false)
                 ))
           ) || realCoolers[0]
         : realCoolers.find(
@@ -3770,7 +3772,7 @@ export default function ArmarPcPresupuestadorPage() {
                 currentGabinete,
                 currentMb,
                 cl,
-                Boolean(currentGpu)
+                Boolean(currentGpu && currentGpu.requiresPciePowerConnector !== false)
               )
           ) || realCoolers[0];
 

@@ -50,6 +50,8 @@ export interface HardwarePresupuestoItem {
   formFactor?: FormFactor;
   potenciaWatts?: number;
   recomendadoPsuWatts?: number;
+  requiresPciePowerConnector?: boolean;
+  isLowProfile?: boolean;
   isKitOficina?: boolean;
   fuenteIncluidaWatts?: number;
   maxRadiatorMm?: number;
@@ -82,6 +84,179 @@ function detectBrandFromText(upperDesc: string): string | undefined {
     }
   }
   return undefined;
+}
+
+export interface GpuPowerSpecs {
+  tdpWatts: number;
+  recomendadoPsuWatts: number;
+  requiresPciePowerConnector: boolean;
+  isLowProfile: boolean;
+}
+
+/**
+ * Clasifica consumo TDP, fuente recomendada, requerimiento de conector PCIe (6/8 pines)
+ * y factor de forma Low Profile según el modelo exacto de tarjeta gráfica.
+ */
+export function detectGpuPowerSpecs(descripcion?: string | null): GpuPowerSpecs {
+  const d = String(descripcion || "").toUpperCase();
+  const isLowProfile =
+    /\bLOW[\s-]*PROFILE\b/.test(d) ||
+    /\bPERFIL\s+BAJO\b/.test(d) ||
+    /\bLP\b/.test(d) ||
+    /\bGV-[A-Z0-9]+-[0-9]+GL\b/.test(d);
+
+  // 1. GPUs ultra-básicas y multimedia alimentadas únicamente por ranura PCIe x16 (<= 35W)
+  if (
+    /\b(GT\s*710|GT710|N710[A-Z0-9-]*|GT\s*705|GT705|HD\s*5450|HD\s*6450|R5\s*220|R5\s*230)\b/.test(
+      d
+    )
+  ) {
+    return {
+      tdpWatts: 19,
+      recomendadoPsuWatts: 300,
+      requiresPciePowerConnector: false,
+      isLowProfile,
+    };
+  }
+  if (
+    /\b(G\s*210|G210|GT\s*210|GT210|N210[A-Z0-9-]*|GT\s*520|GT\s*610|GT610|N610[A-Z0-9-]*|GT\s*620|GT\s*720|N720[A-Z0-9-]*)\b/.test(
+      d
+    )
+  ) {
+    return {
+      tdpWatts: 25,
+      recomendadoPsuWatts: 300,
+      requiresPciePowerConnector: false,
+      isLowProfile,
+    };
+  }
+  if (
+    /\b(GT\s*730|GT730|N730[A-Z0-9-]*|GT\s*1010|GT\s*1030|GT1030|N1030[A-Z0-9-]*|R7\s*240|R7\s*250|QUADRO\s*P400|QUADRO\s*P600|QUADRO\s*P620|QUADRO\s*T400|RTX\s*T400|T400|T600)\b/.test(
+      d
+    )
+  ) {
+    return {
+      tdpWatts: 30,
+      recomendadoPsuWatts: 300,
+      requiresPciePowerConnector: false,
+      isLowProfile,
+    };
+  }
+
+  // 2. GPUs ligeras alimentadas 100% por slot PCIe x16 (35W - 75W, sin conector PCIe de 6/8 pines)
+  if (
+    /\b(RX\s*550|RX550|RX\s*6400|RX6400|QUADRO\s*T1000|T1000|RTX\s*A400|RTX\s*A1000|ARC\s*A310|A310)\b/.test(
+      d
+    )
+  ) {
+    return {
+      tdpWatts: 53,
+      recomendadoPsuWatts: 350,
+      requiresPciePowerConnector: false,
+      isLowProfile,
+    };
+  }
+
+  const isRtx3050_6Gb =
+    /\bRTX\s*3050\b|\b3050\b/.test(d) &&
+    (/\b6\s*G(B|D)?\b/.test(d) ||
+      /-6GD\b/.test(d) ||
+      /96[\s-]*BIT/.test(d) ||
+      d.includes("KALMX") ||
+      /\bLP\b/.test(d) ||
+      /LOW[\s-]*PROFILE/.test(d));
+  if (isRtx3050_6Gb) {
+    return {
+      tdpWatts: 70,
+      recomendadoPsuWatts: 350,
+      requiresPciePowerConnector: false,
+      isLowProfile,
+    };
+  }
+
+  if (
+    /\b(GTX\s*1630|GTX1630|GTX\s*1050(\s*TI)?|GTX1050(\s*TI)?|GTX\s*750(\s*TI)?|RX\s*560|RX560|ARC\s*A380|RTX\s*A2000)\b/.test(
+      d
+    ) ||
+    (/\b(GTX\s*1650|GTX1650)\b/.test(d) && !/\bSUPER\b/.test(d))
+  ) {
+    return {
+      tdpWatts: 75,
+      recomendadoPsuWatts: 350,
+      requiresPciePowerConnector: false,
+      isLowProfile,
+    };
+  }
+
+  // 3. GPUs con conector PCIe dedicado de 6 / 8 / 12+4 pines
+  if (d.includes("5090")) {
+    return { tdpWatts: 575, recomendadoPsuWatts: 1000, requiresPciePowerConnector: true, isLowProfile };
+  }
+  if (d.includes("4090")) {
+    return { tdpWatts: 450, recomendadoPsuWatts: 1000, requiresPciePowerConnector: true, isLowProfile };
+  }
+  if (d.includes("5080") || d.includes("4080") || d.includes("7900 XTX")) {
+    return { tdpWatts: 350, recomendadoPsuWatts: 850, requiresPciePowerConnector: true, isLowProfile };
+  }
+  if (
+    d.includes("5070 TI") ||
+    d.includes("4070 TI") ||
+    d.includes("9070 XT") ||
+    d.includes("7900 XT") ||
+    d.includes("RTX A6000") ||
+    d.includes("R9700")
+  ) {
+    return { tdpWatts: 285, recomendadoPsuWatts: 750, requiresPciePowerConnector: true, isLowProfile };
+  }
+  if (
+    d.includes("5070") ||
+    d.includes("4070") ||
+    d.includes("3070 TI") ||
+    d.includes("3070") ||
+    d.includes("7800 XT") ||
+    d.includes("9070")
+  ) {
+    return { tdpWatts: 240, recomendadoPsuWatts: 650, requiresPciePowerConnector: true, isLowProfile };
+  }
+  if (
+    d.includes("5060 TI") ||
+    d.includes("4060 TI") ||
+    d.includes("3060 TI") ||
+    d.includes("7700 XT") ||
+    d.includes("9060 XT") ||
+    d.includes("6750") ||
+    d.includes("6700") ||
+    d.includes("B580") ||
+    d.includes("RX 580") ||
+    d.includes("RX580")
+  ) {
+    return { tdpWatts: 180, recomendadoPsuWatts: 550, requiresPciePowerConnector: true, isLowProfile };
+  }
+  if (
+    d.includes("5060") ||
+    d.includes("4060") ||
+    d.includes("3060") ||
+    d.includes("2060") ||
+    d.includes("7600") ||
+    d.includes("6650") ||
+    d.includes("6600") ||
+    d.includes("B570") ||
+    d.includes("RTX A4000")
+  ) {
+    return { tdpWatts: 150, recomendadoPsuWatts: 550, requiresPciePowerConnector: true, isLowProfile };
+  }
+  if (
+    d.includes("5050") ||
+    d.includes("3050") ||
+    d.includes("9050") ||
+    d.includes("6500") ||
+    d.includes("1660") ||
+    d.includes("1650 SUPER")
+  ) {
+    return { tdpWatts: 125, recomendadoPsuWatts: 450, requiresPciePowerConnector: true, isLowProfile };
+  }
+
+  return { tdpWatts: 150, recomendadoPsuWatts: 550, requiresPciePowerConnector: true, isLowProfile };
 }
 
 /**
@@ -214,6 +389,12 @@ export function detectarPerfilComponente(
 
   // 3. TARJETA GRÁFICA (GPU)
   if (cat === "GPU") {
+    if ((tdpWatts || 0) > 0 && (tdpWatts || 0) <= 40) {
+      return {
+        perfilProductivo: "Salida de Video Básica & Multimonitor (Alimentación Slot PCIe x16)",
+        resumenTrabajo: "Ideal para agregar salidas HDMI/DVI/VGA y acelerar escritorio multimonitor sin requerir conector eléctrico adicional.",
+      };
+    }
     const esNvidia = marca === "NVIDIA" || d.includes("GEFORCE") || d.includes("RTX");
     if (esNvidia) {
       if (d.includes("4090") || d.includes("5090")) {
@@ -492,6 +673,8 @@ export function enriquecerComponente(
   let formFactor: FormFactor | undefined;
   let potenciaWatts = 0;
   let recomendadoPsuWatts = 500;
+  let requiresPciePowerConnector: boolean | undefined;
+  let isLowProfile: boolean | undefined;
   const precioUsd = 0; // Estricto: los precios provienen únicamente de https://nissei.com/py/
   const garantiaMeses = 3; // Garantía oficial de 3 meses
   const marca = c.marca || detectBrandFromText(d);
@@ -657,14 +840,11 @@ export function enriquecerComponente(
 
   // 4. TARJETAS DE VIDEO (GPU)
   if (cat === "GPU") {
-    if (d.includes("5090") || d.includes("4090")) { tdpWatts = 450; recomendadoPsuWatts = 1000; }
-    else if (d.includes("5080") || d.includes("4080") || d.includes("7900 XTX")) { tdpWatts = 320; recomendadoPsuWatts = 850; }
-    else if (d.includes("5070 TI") || d.includes("4070 TI") || d.includes("9070 XT") || d.includes("7900 XT")) { tdpWatts = 285; recomendadoPsuWatts = 750; }
-    else if (d.includes("5070") || d.includes("4070") || d.includes("7800 XT") || d.includes("9070")) { tdpWatts = 230; recomendadoPsuWatts = 700; }
-    else if (d.includes("5060 TI") || d.includes("4060 TI") || d.includes("7700 XT") || d.includes("9060 XT") || d.includes("6750")) { tdpWatts = 180; recomendadoPsuWatts = 650; }
-    else if (d.includes("5060") || d.includes("4060") || d.includes("3060") || d.includes("7600") || d.includes("6600") || d.includes("B580")) { tdpWatts = 150; recomendadoPsuWatts = 550; }
-    else if (d.includes("5050") || d.includes("3050") || d.includes("6500") || d.includes("1650") || d.includes("RX 580") || d.includes("RX580")) { tdpWatts = 120; recomendadoPsuWatts = 500; }
-    else { tdpWatts = 150; recomendadoPsuWatts = 550; }
+    const gpuSpecs = detectGpuPowerSpecs(d);
+    tdpWatts = gpuSpecs.tdpWatts;
+    recomendadoPsuWatts = gpuSpecs.recomendadoPsuWatts;
+    requiresPciePowerConnector = gpuSpecs.requiresPciePowerConnector;
+    isLowProfile = gpuSpecs.isLowProfile;
   }
 
   // 5. ALMACENAMIENTO (SSD / HDD)
@@ -840,6 +1020,8 @@ export function enriquecerComponente(
     formFactor,
     potenciaWatts,
     recomendadoPsuWatts,
+    requiresPciePowerConnector,
+    isLowProfile,
     isKitOficina,
     fuenteIncluidaWatts,
     maxRadiatorMm,
@@ -867,6 +1049,8 @@ export const CATALOGO_PRESUPUESTO_OFICIAL: HardwarePresupuestoItem[] = [
       item.categoria === "PLACA_MADRE"
         ? item.mbRamSlots || inferMotherboardRamSlots(item.descripcion)
         : item.mbRamSlots;
+    const gpuSpecs =
+      item.categoria === "GPU" ? detectGpuPowerSpecs(item.descripcion) : null;
     return {
       ...item,
       ...(kitInfo
@@ -878,6 +1062,14 @@ export const CATALOGO_PRESUPUESTO_OFICIAL: HardwarePresupuestoItem[] = [
           }
         : {}),
       ...(mbRamSlots ? { mbRamSlots } : {}),
+      ...(gpuSpecs
+        ? {
+            tdpWatts: gpuSpecs.tdpWatts,
+            recomendadoPsuWatts: gpuSpecs.recomendadoPsuWatts,
+            requiresPciePowerConnector: gpuSpecs.requiresPciePowerConnector,
+            isLowProfile: gpuSpecs.isLowProfile,
+          }
+        : {}),
       garantiaMeses: 3,
     };
   }),
@@ -931,6 +1123,13 @@ export interface ChecklistPC {
   cooler: boolean;
 }
 
+export interface ComponenteFaltantePC {
+  key: keyof ChecklistPC;
+  label: string;
+  categoria: HardwarePresupuestoItem["categoria"];
+  detalle: string;
+}
+
 export interface ResultadoCompatibilidad {
   compatible: boolean;
   alertas: AlertaCompatibilidad[];
@@ -938,6 +1137,7 @@ export interface ResultadoCompatibilidad {
   fuenteRecomendadaWatts: number;
   tieneVideo: boolean;
   checklist: ChecklistPC;
+  componentesFaltantes: ComponenteFaltantePC[];
   totalErrores: number;
   totalWarnings: number;
   totalSugerencias: number;
@@ -1089,13 +1289,30 @@ export function verificarCompatibilidadPC(
   // 5. CONSUMO ELÉCTRICO Y FUENTE DE PODER
   // =========================================================================
   const cpuWatts = cpu?.tdpWatts || 65;
-  const gpuWatts = gpus.reduce((acc, g) => acc + (g.tdpWatts || 150), 0);
-  const baseWatts = 60; // Placa madre + RAMs + SSDs + Fans
+  const gpuWatts = gpus.reduce(
+    (acc, g) => acc + (g.tdpWatts ?? detectGpuPowerSpecs(g.descripcion).tdpWatts),
+    0
+  );
+  const baseWatts = 50; // Placa madre + RAMs + SSDs + Fans
   const consumoTotalWatts = cpuWatts + gpuWatts + baseWatts;
 
+  const gpuRequiringPcieConnector = gpus.find((g) =>
+    g.requiresPciePowerConnector !== undefined
+      ? g.requiresPciePowerConnector
+      : detectGpuPowerSpecs(g.descripcion).requiresPciePowerConnector
+  );
+  const maxGpuRecPsu =
+    gpus.length > 0
+      ? Math.max(
+          ...gpus.map(
+            (g) =>
+              g.recomendadoPsuWatts ?? detectGpuPowerSpecs(g.descripcion).recomendadoPsuWatts
+          )
+        )
+      : 300;
   const fuenteRecomendadaWatts = Math.max(
     Math.ceil((consumoTotalWatts * 1.3) / 50) * 50,
-    gpus[0]?.recomendadoPsuWatts || 500
+    maxGpuRecPsu
   );
 
   if (psu) {
@@ -1121,11 +1338,11 @@ export function verificarCompatibilidadPC(
     }
   } else if (gabinete && gabinete.isKitOficina && gabinete.fuenteIncluidaWatts) {
     // Si no seleccionó fuente independiente pero tiene un gabinete kit con fuente integrada (ej. 200W)
-    if (gpus.length > 0) {
+    if (gpuRequiringPcieConnector) {
       alertas.push({
         tipo: "ERROR",
         titulo: "Fuente de Kit Insuficiente para Placa de Video Dedicada",
-        detalle: `El gabinete kit (${gabinete.nombreWeb || gabinete.descripcion}) incluye una fuente genérica de ${gabinete.fuenteIncluidaWatts}W sin conectores PCIe de 6 u 8 pines. La placa de video (${gpus[0].nombreWeb || gpus[0].descripcion}) requiere alimentación dedicada y una fuente certificada de al menos ${fuenteRecomendadaWatts}W. Debe agregar una fuente ATX certificada.`,
+        detalle: `El gabinete kit (${gabinete.nombreWeb || gabinete.descripcion}) incluye una fuente genérica de ${gabinete.fuenteIncluidaWatts}W sin conectores PCIe de 6 u 8 pines. La placa de video (${gpuRequiringPcieConnector.nombreWeb || gpuRequiringPcieConnector.descripcion}) requiere alimentación dedicada y una fuente certificada de al menos ${fuenteRecomendadaWatts}W. Debe agregar una fuente ATX certificada.`,
         categoriaTarget: "FUENTE",
         accionSugerida: `Ver Fuentes de ${fuenteRecomendadaWatts}W+`,
         accionTipo: "CAMBIAR_TAB",
@@ -1135,6 +1352,15 @@ export function verificarCompatibilidadPC(
         tipo: "ERROR",
         titulo: `Consumo del Equipo (${consumoTotalWatts}W) Supera la Fuente del Kit (${gabinete.fuenteIncluidaWatts}W)`,
         detalle: `El consumo estimado (${consumoTotalWatts}W) supera la capacidad máxima de la fuente de ${gabinete.fuenteIncluidaWatts}W incluida en el kit. Riesgo inminente de sobrecalentamiento, apagado o daño eléctrico. Se requiere una fuente ATX de al menos ${fuenteRecomendadaWatts}W.`,
+        categoriaTarget: "FUENTE",
+        accionSugerida: `Ver Fuentes de ${fuenteRecomendadaWatts}W+`,
+        accionTipo: "CAMBIAR_TAB",
+      });
+    } else if (gpus.length > 0 && consumoTotalWatts > Math.round(gabinete.fuenteIncluidaWatts * 0.85)) {
+      alertas.push({
+        tipo: "WARNING",
+        titulo: "Margen Eléctrico Ajustado en Fuente de Kit",
+        detalle: `La placa de video (${gpus[0].nombreWeb || gpus[0].descripcion}) se alimenta desde la ranura PCIe x16 sin conectores de 6/8 pines, pero el consumo total (~${consumoTotalWatts}W) se acerca al límite de la fuente incluida (${gabinete.fuenteIncluidaWatts}W). Considere sumar una fuente ATX certificada de ${fuenteRecomendadaWatts}W+ para mayor estabilidad.`,
         categoriaTarget: "FUENTE",
         accionSugerida: `Ver Fuentes de ${fuenteRecomendadaWatts}W+`,
         accionTipo: "CAMBIAR_TAB",
@@ -1343,7 +1569,7 @@ export function verificarCompatibilidadPC(
           accionTipo: "AGREGAR_COOLER",
         });
       }
-    } else if (cooler?.sku === "STOCK-COOLER" && gpus.length > 0) {
+    } else if (cooler?.sku === "STOCK-COOLER" && (Boolean(gpuRequiringPcieConnector) || gpuWatts >= 70)) {
       alertas.push({
         tipo: "SUGGESTION",
         titulo: "💡 Mejora Térmica & Silencio: Cooler de CPU Dedicado",
@@ -1355,7 +1581,7 @@ export function verificarCompatibilidadPC(
     }
   }
 
-  if (gpus.length > 0 && psu) {
+  if ((Boolean(gpuRequiringPcieConnector) || gpuWatts >= 70) && psu) {
     const psuDesc = `${psu.descripcion} ${psu.nombreWeb || ""}`;
     const is80Plus = /80\s*PLUS|80PLUS|BRONZE|BRONCE|GOLD|SILVER|PLATINUM|CYBENETICS/i.test(psuDesc);
     if (!is80Plus) {
@@ -1451,7 +1677,7 @@ export function verificarCompatibilidadPC(
     psu ||
     (gabinete?.isKitOficina &&
      gabinete.fuenteIncluidaWatts &&
-     gpus.length === 0 &&
+     !gpuRequiringPcieConnector &&
      consumoTotalWatts <= gabinete.fuenteIncluidaWatts)
   );
 
@@ -1465,6 +1691,77 @@ export function verificarCompatibilidadPC(
     gabinete: Boolean(gabinete),
     cooler: Boolean(cooler || (cpu && cpu.includesCooler)),
   };
+
+  const componentesFaltantes: ComponenteFaltantePC[] = [];
+  if (!checklist.cpu) {
+    componentesFaltantes.push({
+      key: "cpu",
+      label: "Procesador (CPU)",
+      categoria: "PROCESADOR",
+      detalle: "Falta cargar el procesador del equipo",
+    });
+  }
+  if (!checklist.mb) {
+    componentesFaltantes.push({
+      key: "mb",
+      label: "Placa Madre",
+      categoria: "PLACA_MADRE",
+      detalle: "Falta cargar la placa madre",
+    });
+  }
+  if (!checklist.ram) {
+    componentesFaltantes.push({
+      key: "ram",
+      label: "Memoria RAM",
+      categoria: "RAM",
+      detalle: "Falta cargar al menos un módulo RAM",
+    });
+  }
+  if (!checklist.storage) {
+    componentesFaltantes.push({
+      key: "storage",
+      label: "Almacenamiento SSD/NVMe",
+      categoria: "ALMACENAMIENTO",
+      detalle: "Falta cargar la unidad de almacenamiento",
+    });
+  }
+  if (!checklist.gpu) {
+    componentesFaltantes.push({
+      key: "gpu",
+      label: "Placa de Video (GPU)",
+      categoria: "GPU",
+      detalle: "CPU sin gráficos integrados: requiere placa de video",
+    });
+  }
+  if (!checklist.cooler) {
+    componentesFaltantes.push({
+      key: "cooler",
+      label: "Cooler de CPU",
+      categoria: "REFRIGERACION",
+      detalle:
+        cpu && cpu.includesCooler === false
+          ? "Obligatorio: CPU sin disipador de fábrica"
+          : "Falta cargar refrigeración de CPU",
+    });
+  }
+  if (!checklist.gabinete) {
+    componentesFaltantes.push({
+      key: "gabinete",
+      label: "Gabinete",
+      categoria: "GABINETE",
+      detalle: "Falta cargar el gabinete / chasis",
+    });
+  }
+  if (!checklist.psu) {
+    componentesFaltantes.push({
+      key: "psu",
+      label: "Fuente de Poder",
+      categoria: "FUENTE",
+      detalle: gabinete?.isKitOficina
+        ? `Requiere fuente ATX certificada de ${fuenteRecomendadaWatts}W+`
+        : "Falta cargar fuente ATX (o Gabinete Kit compatible)",
+    });
+  }
 
   const checksKeys = Object.keys(checklist) as Array<keyof ChecklistPC>;
   const completados = checksKeys.filter((k) => checklist[k]).length;
@@ -1481,6 +1778,7 @@ export function verificarCompatibilidadPC(
     fuenteRecomendadaWatts,
     tieneVideo,
     checklist,
+    componentesFaltantes,
     totalErrores,
     totalWarnings,
     totalSugerencias,

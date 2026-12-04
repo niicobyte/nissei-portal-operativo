@@ -1778,13 +1778,99 @@ export default function NuevoIngresoMontajePage() {
               </div>
 
               {/* ESCUDO DE COMPATIBILIDAD DE HARDWARE (MOTOR ARMAR-PC) */}
-              {tipoServicio === "Montaje" && components.length > 0 && resultadoCompatibilidad && (
+              {tipoServicio === "Montaje" && components.length > 0 && resultadoCompatibilidad && (() => {
+                const {
+                  alertas,
+                  consumoTotalWatts,
+                  fuenteRecomendadaWatts,
+                  checklist,
+                  componentesFaltantes,
+                  totalErrores,
+                  totalWarnings,
+                } = resultadoCompatibilidad;
+                const isBuildComplete = componentesFaltantes.length === 0;
+                const hasDedicatedPsu = enrichedComponents.some((c) => c.categoria === "FUENTE");
+                const gabKitConFuente = enrichedComponents.find(
+                  (c) => c.categoria === "GABINETE" && c.isKitOficina && Boolean(c.fuenteIncluidaWatts)
+                );
+                const usingKitPsu = !hasDedicatedPsu && checklist.psu && Boolean(gabKitConFuente);
+
+                const hasSocketError = alertas.some(
+                  (a) => a.tipo === "ERROR" && a.titulo.toLowerCase().includes("socket")
+                );
+                const hasRamError = alertas.some(
+                  (a) => a.tipo === "ERROR" && a.categoriaTarget === "RAM"
+                );
+                const hasCaseOrCoolingError = alertas.some(
+                  (a) =>
+                    a.tipo === "ERROR" &&
+                    (a.categoriaTarget === "GABINETE" ||
+                      a.categoriaTarget === "REFRIGERACION" ||
+                      a.titulo.toLowerCase().includes("gabinete") ||
+                      a.titulo.toLowerCase().includes("radiador") ||
+                      a.titulo.toLowerCase().includes("cooler"))
+                );
+                const hasPowerError = alertas.some(
+                  (a) => a.tipo === "ERROR" && a.categoriaTarget === "FUENTE"
+                );
+
+                const checksResumen = [
+                  {
+                    key: "socket",
+                    title: "Socket CPU & Placa",
+                    ready: checklist.cpu && checklist.mb && !hasSocketError,
+                    hasError: hasSocketError,
+                    pendingText:
+                      !checklist.cpu && !checklist.mb
+                        ? "Falta CPU y Placa"
+                        : !checklist.cpu
+                        ? "Falta Procesador"
+                        : hasSocketError
+                        ? "Socket Incompatible"
+                        : "Falta Placa Madre",
+                  },
+                  {
+                    key: "ram",
+                    title: "Generación de RAM",
+                    ready: checklist.ram && (checklist.mb || checklist.cpu) && !hasRamError,
+                    hasError: hasRamError,
+                    pendingText: hasRamError
+                      ? "RAM Incompatible"
+                      : !checklist.ram
+                      ? "Falta Memoria RAM"
+                      : "Falta Placa / CPU",
+                  },
+                  {
+                    key: "case_cooling",
+                    title: "Refrigeración & Gabinete",
+                    ready: checklist.cooler && checklist.gabinete && !hasCaseOrCoolingError,
+                    hasError: hasCaseOrCoolingError,
+                    pendingText: hasCaseOrCoolingError
+                      ? "Conflicto Físico"
+                      : !checklist.gabinete && !checklist.cooler
+                      ? "Falta Cooler y Gabinete"
+                      : !checklist.gabinete
+                      ? "Falta Gabinete"
+                      : "Falta Cooler CPU",
+                  },
+                  {
+                    key: "power",
+                    title: "Capacidad Eléctrica",
+                    ready: checklist.psu && !hasPowerError,
+                    hasError: hasPowerError,
+                    pendingText: hasPowerError
+                      ? "Fuente Insuficiente"
+                      : "Falta Fuente de Poder",
+                  },
+                ];
+
+                return (
                 <div
                   className={`p-4 sm:p-5 rounded-2xl border-2 border-black transition-all space-y-3.5 shadow-[4px_4px_0px_#000] ${
-                    resultadoCompatibilidad.totalErrores > 0
+                    totalErrores > 0
                       ? "bg-[#E76F51]/15"
-                      : resultadoCompatibilidad.totalWarnings > 0
-                      ? "bg-[#FFD23F]/20"
+                      : totalWarnings > 0 || !isBuildComplete
+                      ? "bg-[#FFD23F]/15"
                       : "bg-[#2A9D8F]/15"
                   }`}
                 >
@@ -1793,16 +1879,16 @@ export default function NuevoIngresoMontajePage() {
                     <div className="flex items-center gap-2.5">
                       <div
                         className={`w-9 h-9 rounded-xl border-2 border-black flex items-center justify-center shrink-0 shadow-[2px_2px_0px_#000] ${
-                          resultadoCompatibilidad.totalErrores > 0
+                          totalErrores > 0
                             ? "bg-[#E76F51] text-white"
-                            : resultadoCompatibilidad.totalWarnings > 0
+                            : totalWarnings > 0 || !isBuildComplete
                             ? "bg-[#FFD23F] text-black"
                             : "bg-[#2A9D8F] text-white"
                         }`}
                       >
-                        {resultadoCompatibilidad.totalErrores > 0 ? (
+                        {totalErrores > 0 ? (
                           <ShieldAlert className="w-5 h-5" />
-                        ) : resultadoCompatibilidad.totalWarnings > 0 ? (
+                        ) : totalWarnings > 0 || !isBuildComplete ? (
                           <AlertTriangle className="w-5 h-5" />
                         ) : (
                           <ShieldCheck className="w-5 h-5" />
@@ -1816,11 +1902,17 @@ export default function NuevoIngresoMontajePage() {
                           </span>
                         </h3>
                         <p className="text-xs text-neutral-800 font-medium">
-                          {resultadoCompatibilidad.totalErrores > 0
-                            ? `Se detectaron ${resultadoCompatibilidad.totalErrores} incompatibilidad(es) física(s) que impiden el funcionamiento correcto.`
-                            : resultadoCompatibilidad.totalWarnings > 0
-                            ? `Componentes compatibles con ${resultadoCompatibilidad.totalWarnings} advertencia(s) para optimización.`
-                            : "Todos los componentes cargados son 100% compatibles física y eléctricamente."}
+                          {totalErrores > 0
+                            ? `Se detectaron ${totalErrores} incompatibilidad(es) física(s) que impiden el funcionamiento correcto.`
+                            : totalWarnings > 0
+                            ? `Componentes compatibles con ${totalWarnings} advertencia(s)${
+                                !isBuildComplete
+                                  ? ` · Falta cargar ${componentesFaltantes.length} componente(s)`
+                                  : " para optimización"
+                              }.`
+                            : isBuildComplete
+                            ? "Ensamble completo (8/8): todos los componentes cargados son 100% compatibles física y eléctricamente."
+                            : `Componentes cargados compatibles entre sí · Falta cargar ${componentesFaltantes.length} componente(s) del equipo.`}
                         </p>
                       </div>
                     </div>
@@ -1829,34 +1921,47 @@ export default function NuevoIngresoMontajePage() {
                     <div className="flex items-center gap-2 flex-wrap">
                       <div className="inline-flex items-center gap-1.5 flex-wrap px-3 py-1 rounded-xl bg-white border-2 border-black text-xs font-mono font-bold text-black shadow-[2px_2px_0px_#000]">
                         <Zap className="w-3.5 h-3.5 text-black shrink-0" />
-                        <span>Consumo: ~{resultadoCompatibilidad.consumoTotalWatts}W</span>
+                        <span>Consumo: ~{consumoTotalWatts}W</span>
                         <span className="text-neutral-400 hidden xs:inline">|</span>
-                        <span className="text-neutral-700">Fuente rec.: {resultadoCompatibilidad.fuenteRecomendadaWatts}W+</span>
+                        {usingKitPsu && gabKitConFuente ? (
+                          <span className="text-[#2A9D8F] font-extrabold">
+                            Fuente Kit OK ({gabKitConFuente.fuenteIncluidaWatts}W)
+                          </span>
+                        ) : (
+                          <span className="text-neutral-700">
+                            Fuente rec.: {fuenteRecomendadaWatts}W+
+                          </span>
+                        )}
                       </div>
 
                       <span
                         className={`px-3 py-1 rounded-xl text-xs font-mono font-extrabold border-2 border-black flex items-center gap-1.5 shadow-[2px_2px_0px_#000] ${
-                          resultadoCompatibilidad.totalErrores > 0
+                          totalErrores > 0
                             ? "bg-[#E76F51] text-white"
-                            : resultadoCompatibilidad.totalWarnings > 0
+                            : totalWarnings > 0 || !isBuildComplete
                             ? "bg-[#FFD23F] text-black"
                             : "bg-[#2A9D8F] text-white"
                         }`}
                       >
-                        {resultadoCompatibilidad.totalErrores > 0 ? (
+                        {totalErrores > 0 ? (
                           <>
                             <AlertCircle className="w-3.5 h-3.5" />
-                            <span>Incompatible ({resultadoCompatibilidad.totalErrores})</span>
+                            <span>Incompatible ({totalErrores})</span>
                           </>
-                        ) : resultadoCompatibilidad.totalWarnings > 0 ? (
+                        ) : totalWarnings > 0 ? (
                           <>
                             <AlertTriangle className="w-3.5 h-3.5" />
-                            <span>Con Advertencias ({resultadoCompatibilidad.totalWarnings})</span>
+                            <span>Con Advertencias ({totalWarnings})</span>
                           </>
-                        ) : (
+                        ) : isBuildComplete ? (
                           <>
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             <span>100% Compatible</span>
+                          </>
+                        ) : (
+                          <>
+                            <Clock className="w-3.5 h-3.5" />
+                            <span>Compatible · Faltan {componentesFaltantes.length}</span>
                           </>
                         )}
                       </span>
@@ -1864,9 +1969,9 @@ export default function NuevoIngresoMontajePage() {
                   </div>
 
                   {/* Lista de Alertas Críticas (Errores) */}
-                  {resultadoCompatibilidad.totalErrores > 0 && (
+                  {totalErrores > 0 && (
                     <div className="space-y-2 pt-1">
-                      {resultadoCompatibilidad.alertas
+                      {alertas
                         .filter((a) => a.tipo === "ERROR")
                         .map((alerta, idx) => (
                           <div
@@ -1886,9 +1991,9 @@ export default function NuevoIngresoMontajePage() {
                   )}
 
                   {/* Lista de Advertencias Técnicas (Warnings) */}
-                  {resultadoCompatibilidad.totalWarnings > 0 && (
+                  {totalWarnings > 0 && (
                     <div className="space-y-2 pt-1">
-                      {resultadoCompatibilidad.alertas
+                      {alertas
                         .filter((a) => a.tipo === "WARNING")
                         .map((alerta, idx) => (
                           <div
@@ -1907,29 +2012,80 @@ export default function NuevoIngresoMontajePage() {
                     </div>
                   )}
 
-                  {/* Checklist de Compatibilidad cuando está 100% Compatible */}
-                  {resultadoCompatibilidad.totalErrores === 0 && (
-                    <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-xs">
-                      <div className="p-2.5 rounded-xl bg-white border-2 border-black flex items-center gap-2 shadow-[2px_2px_0px_#000]">
-                        <CheckCircle2 className="w-4 h-4 text-[#2A9D8F] shrink-0 stroke-[2.5]" />
-                        <span className="font-mono font-bold text-black">Socket CPU &amp; Placa</span>
+                  {/* Tarjetas Reales de Verificación (solo marca check lo que realmente está cargado y validado) */}
+                  <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-xs">
+                    {checksResumen.map((chk) => (
+                      <div
+                        key={chk.key}
+                        className={`p-2.5 rounded-xl flex items-center gap-2 ${
+                          chk.ready
+                            ? "bg-white border-2 border-black shadow-[2px_2px_0px_#000]"
+                            : chk.hasError
+                            ? "bg-[#E76F51]/15 border-2 border-[#E76F51] shadow-[2px_2px_0px_#000]"
+                            : "bg-white/80 border-2 border-dashed border-black/60"
+                        }`}
+                      >
+                        {chk.ready ? (
+                          <CheckCircle2 className="w-4 h-4 text-[#2A9D8F] shrink-0 stroke-[2.5]" />
+                        ) : chk.hasError ? (
+                          <AlertCircle className="w-4 h-4 text-[#E76F51] shrink-0 stroke-[2.5]" />
+                        ) : (
+                          <Clock className="w-4 h-4 text-[#B45309] shrink-0 stroke-[2.25]" />
+                        )}
+                        <div className="min-w-0 leading-tight">
+                          <span className="block font-mono font-bold text-black truncate">
+                            {chk.title}
+                          </span>
+                          {!chk.ready && (
+                            <span
+                              className={`block text-[10px] font-mono font-bold truncate ${
+                                chk.hasError ? "text-[#E76F51]" : "text-[#B45309]"
+                              }`}
+                            >
+                              {chk.pendingText}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      <div className="p-2.5 rounded-xl bg-white border-2 border-black flex items-center gap-2 shadow-[2px_2px_0px_#000]">
-                        <CheckCircle2 className="w-4 h-4 text-[#2A9D8F] shrink-0 stroke-[2.5]" />
-                        <span className="font-mono font-bold text-black">Generación de RAM</span>
+                    ))}
+                  </div>
+
+                  {/* Componentes que aún faltan por cargar en el ensamble */}
+                  {componentesFaltantes.length > 0 && (
+                    <div className="p-3 rounded-xl bg-white border-2 border-black shadow-[2px_2px_0px_#000] space-y-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="text-xs font-mono font-extrabold text-black flex items-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5 text-[#B45309]" />
+                          Pendiente por agregar al equipo ({componentesFaltantes.length}):
+                        </span>
+                        <span className="text-[11px] font-mono text-neutral-600">
+                          Toca un componente faltante para seleccionarlo arriba
+                        </span>
                       </div>
-                      <div className="p-2.5 rounded-xl bg-white border-2 border-black flex items-center gap-2 shadow-[2px_2px_0px_#000]">
-                        <CheckCircle2 className="w-4 h-4 text-[#2A9D8F] shrink-0 stroke-[2.5]" />
-                        <span className="font-mono font-bold text-black">Refrigeración &amp; Gabinete</span>
-                      </div>
-                      <div className="p-2.5 rounded-xl bg-white border-2 border-black flex items-center gap-2 shadow-[2px_2px_0px_#000]">
-                        <CheckCircle2 className="w-4 h-4 text-[#2A9D8F] shrink-0 stroke-[2.5]" />
-                        <span className="font-mono font-bold text-black">Capacidad Eléctrica</span>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {componentesFaltantes.map((faltante) => (
+                          <button
+                            key={faltante.key}
+                            type="button"
+                            onClick={() => {
+                              setCustomCategory(faltante.categoria);
+                              setTimeout(() => {
+                                document.getElementById("component-upc")?.focus();
+                              }, 20);
+                            }}
+                            title={faltante.detalle}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FAF6EE] hover:bg-[#FFD23F] border border-black text-[11px] font-mono font-bold text-black transition-colors cursor-pointer shadow-[1px_1px_0px_#000]"
+                          >
+                            <Plus className="w-3 h-3 text-[#B45309] shrink-0" />
+                            <span>{faltante.label}</span>
+                          </button>
+                        ))}
                       </div>
                     </div>
                   )}
                 </div>
-              )}
+                );
+              })()}
 
               {/* Tabla de Componentes Agregados */}
               {components.length === 0 ? (
@@ -2002,15 +2158,45 @@ export default function NuevoIngresoMontajePage() {
                                     </span>
                                   )}
                                 {enrichedComponents[index].categoria === "GABINETE" && (
-                                  <span
-                                    className={`text-[10px] font-mono px-1.5 py-0.5 rounded border border-black font-bold ${
-                                      (enrichedComponents[index].maxRadiatorMm ?? 0) > 0
-                                        ? "bg-[#2A9D8F] text-white"
-                                        : "bg-[#FAF6EE] text-black"
-                                    }`}
-                                  >
-                                    Soporte Rad: {(enrichedComponents[index].maxRadiatorMm ?? 0) > 0 ? `${enrichedComponents[index].maxRadiatorMm}mm` : "0mm (Solo Aire)"}
-                                  </span>
+                                  <>
+                                    <span
+                                      className={`text-[10px] font-mono px-1.5 py-0.5 rounded border border-black font-bold ${
+                                        (enrichedComponents[index].maxRadiatorMm ?? 0) > 0
+                                          ? "bg-[#2A9D8F] text-white"
+                                          : "bg-[#FAF6EE] text-black"
+                                      }`}
+                                    >
+                                      Soporte Rad: {(enrichedComponents[index].maxRadiatorMm ?? 0) > 0 ? `${enrichedComponents[index].maxRadiatorMm}mm` : "0mm (Solo Aire)"}
+                                    </span>
+                                    {enrichedComponents[index].isKitOficina && enrichedComponents[index].fuenteIncluidaWatts ? (
+                                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#FFD23F] text-black border border-black font-bold">
+                                        Fuente Kit: {enrichedComponents[index].fuenteIncluidaWatts}W
+                                      </span>
+                                    ) : null}
+                                  </>
+                                )}
+                                {enrichedComponents[index].categoria === "GPU" && (
+                                  <>
+                                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#FAF6EE] text-black border border-black font-bold">
+                                      ~{enrichedComponents[index].tdpWatts ?? 150}W
+                                    </span>
+                                    <span
+                                      className={`text-[10px] font-mono px-1.5 py-0.5 rounded border border-black font-bold ${
+                                        enrichedComponents[index].requiresPciePowerConnector === false
+                                          ? "bg-[#2A9D8F] text-white"
+                                          : "bg-[#FFD23F] text-black"
+                                      }`}
+                                    >
+                                      {enrichedComponents[index].requiresPciePowerConnector === false
+                                        ? "Slot PCIe x16 (Sin 6/8-pin)"
+                                        : "PCIe 6/8-pin requerido"}
+                                    </span>
+                                    {enrichedComponents[index].isLowProfile && (
+                                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#FAF6EE] text-black border border-black font-bold">
+                                        Low Profile
+                                      </span>
+                                    )}
+                                  </>
                                 )}
                                 {enrichedComponents[index].categoria === "REFRIGERACION" && enrichedComponents[index].isAioLiquid && (
                                   <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#FFD23F] text-black border border-black font-bold">
