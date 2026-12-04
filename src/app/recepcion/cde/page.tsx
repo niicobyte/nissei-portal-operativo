@@ -3080,6 +3080,7 @@ export default function RecepcionCdeDashboardPage() {
             cliente: showPrintModal.clienteAsu || showPrintModal.cliente,
             equipo: `${showPrintModal.marca || ""} ${showPrintModal.modelo || ""}`.trim(),
             serial: showPrintModal.serial,
+            tecnico: showPrintModal.tecnico || undefined,
             estado: showPrintModal.estadoAsu || showPrintModal.estado,
             ubicacion:
               (showPrintModal as { ubicacion?: string }).ubicacion ||

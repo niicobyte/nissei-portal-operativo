@@ -962,12 +962,15 @@ export async function POST(req: NextRequest) {
         orden.facturasAdicionales.length > 0
           ? JSON.stringify(orden.facturasAdicionales)
           : null;
+      const incidenciasJson = Array.isArray(orden?.incidenciasComponentes)
+        ? JSON.stringify(orden.incidenciasComponentes)
+        : null;
       await pool.query(
         `INSERT INTO ordenes_montaje
          (id, nro_reg, cliente, fecha_facturacion, fecha_montaje, facturas_adicionales_json, vendedor, canal, estado,
           tipo_servicio, cantidad_equipos, tecnico, etapa, progreso, prioridad,
-          consumo_estimado, observaciones, componentes_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          consumo_estimado, observaciones, componentes_json, incidencias_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            nro_reg = VALUES(nro_reg),
            cliente = VALUES(cliente),
@@ -978,7 +981,8 @@ export async function POST(req: NextRequest) {
            etapa = VALUES(etapa),
            progreso = VALUES(progreso),
            observaciones = VALUES(observaciones),
-           componentes_json = VALUES(componentes_json)`,
+           componentes_json = VALUES(componentes_json),
+           incidencias_json = COALESCE(VALUES(incidencias_json), incidencias_json)`,
         [
           orden.id,
           orden.nro_reg,
@@ -998,6 +1002,7 @@ export async function POST(req: NextRequest) {
           orden.consumoEstimado || "450W",
           orden.observaciones || "",
           JSON.stringify(orden.componentes || []),
+          incidenciasJson,
         ]
       );
       const skusOrden = Array.isArray(orden.componentes)
@@ -1057,6 +1062,27 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, data });
     }
 
+    // 9.c Actualizar incidencias / cambios por fallo o ajustes de componentes en Montaje
+    if (action === "UPDATE_MONTAJE_INCIDENCIAS") {
+      const { id, incidenciasComponentes, componentes } = body;
+      const incJson = JSON.stringify(
+        Array.isArray(incidenciasComponentes) ? incidenciasComponentes : []
+      );
+      if (Array.isArray(componentes)) {
+        await pool.query(
+          `UPDATE ordenes_montaje SET incidencias_json = ?, componentes_json = ? WHERE id = ?`,
+          [incJson, JSON.stringify(componentes), String(id || "")]
+        );
+      } else {
+        await pool.query(
+          `UPDATE ordenes_montaje SET incidencias_json = ? WHERE id = ?`,
+          [incJson, String(id || "")]
+        );
+      }
+      const data = await dbGetMontajes();
+      return NextResponse.json({ ok: true, data });
+    }
+
     // 10. Restablecer órdenes de Montaje
     if (action === "RESET_MONTAJES") {
       await pool.query("TRUNCATE TABLE ordenes_montaje");
@@ -1078,12 +1104,15 @@ export async function POST(req: NextRequest) {
             orden.facturasAdicionales.length > 0
               ? JSON.stringify(orden.facturasAdicionales)
               : null;
+          const incidenciasJson = Array.isArray(orden?.incidenciasComponentes)
+            ? JSON.stringify(orden.incidenciasComponentes)
+            : null;
           await pool.query(
             `INSERT INTO ordenes_montaje
              (id, nro_reg, cliente, fecha_facturacion, fecha_montaje, facturas_adicionales_json, vendedor, canal, estado,
               tipo_servicio, cantidad_equipos, tecnico, etapa, progreso, prioridad,
-              consumo_estimado, observaciones, componentes_json)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              consumo_estimado, observaciones, componentes_json, incidencias_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                nro_reg = VALUES(nro_reg),
                cliente = VALUES(cliente),
@@ -1101,7 +1130,8 @@ export async function POST(req: NextRequest) {
                prioridad = VALUES(prioridad),
                consumo_estimado = VALUES(consumo_estimado),
                observaciones = VALUES(observaciones),
-               componentes_json = VALUES(componentes_json)`,
+               componentes_json = VALUES(componentes_json),
+               incidencias_json = COALESCE(VALUES(incidencias_json), incidencias_json)`,
             [
               String(orden.id),
               String(orden.nro_reg || ""),
@@ -1121,6 +1151,7 @@ export async function POST(req: NextRequest) {
               String(orden.consumoEstimado || "450W"),
               String(orden.observaciones || ""),
               JSON.stringify(Array.isArray(orden.componentes) ? orden.componentes : []),
+              incidenciasJson,
             ]
           );
           totalSincronizados++;

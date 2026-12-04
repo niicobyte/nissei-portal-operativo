@@ -389,6 +389,7 @@ export async function ensureDatabaseInitialized(): Promise<void> {
           consumo_estimado VARCHAR(50) DEFAULT '450W',
           observaciones TEXT,
           componentes_json LONGTEXT NOT NULL,
+          incidencias_json TEXT DEFAULT NULL,
           updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
           INDEX idx_montaje_estado (estado),
           INDEX idx_montaje_tecnico (tecnico)
@@ -409,6 +410,14 @@ export async function ensureDatabaseInitialized(): Promise<void> {
         );
       } catch {
         // La columna facturas_adicionales_json ya existe
+      }
+
+      try {
+        await pool.query(
+          "ALTER TABLE ordenes_montaje ADD COLUMN incidencias_json TEXT DEFAULT NULL"
+        );
+      } catch {
+        // La columna incidencias_json ya existe
       }
 
       await pool.query(`
@@ -1071,6 +1080,17 @@ export async function dbGetMontajes(): Promise<OrdenMontajeReal[]> {
     } catch {
       facturasAdicionales = undefined;
     }
+    let incidenciasComponentes;
+    try {
+      const parsedInc = r.incidencias_json
+        ? JSON.parse(r.incidencias_json)
+        : null;
+      if (Array.isArray(parsedInc) && parsedInc.length > 0) {
+        incidenciasComponentes = parsedInc;
+      }
+    } catch {
+      incidenciasComponentes = undefined;
+    }
     return {
       id: r.id,
       nro_reg: r.nro_reg,
@@ -1090,6 +1110,7 @@ export async function dbGetMontajes(): Promise<OrdenMontajeReal[]> {
       consumoEstimado: r.consumo_estimado || "450W",
       observaciones: r.observaciones || "",
       componentes,
+      ...(incidenciasComponentes ? { incidenciasComponentes } : {}),
     };
   });
 }

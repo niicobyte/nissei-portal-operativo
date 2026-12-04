@@ -237,7 +237,9 @@ export function SatiThermalPrintModal({
     ? "NISSEI · POST-VENTA CDE"
     : normalizedTecnico === "emap sa" || normalizedTecnico.includes("emap")
       ? "NISSEI · RECEPCION CDE"
-      : "NISSEI · RECEPCION BARRAIL";
+      : normalizedTecnico.includes("proveedor")
+        ? "NISSEI · RECEPCION DE PROVEEDOR LOCAL"
+        : "NISSEI · RECEPCION BARRAIL";
 
   if (!mounted) return null;
 

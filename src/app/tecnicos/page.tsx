@@ -24,6 +24,8 @@ import {
   X,
   Send,
   AlertCircle,
+  AlertTriangle,
+  RefreshCw,
   SlidersHorizontal,
   Info,
   Wrench,
@@ -34,13 +36,17 @@ import {
   updateMontajeStage,
   updateMontajeTecnico,
   updateMontajeEstado,
+  updateMontajeIncidenciasAsync,
   resetMontajes,
   LISTA_TECNICOS_MONTAJE,
   getStoredTecnicos,
   MONTAJES_WHATSAPP_GROUP_ID,
   formatMontajeWhatsAppMessage,
   formatearNombreComponenteBasico,
-  OrdenMontajeReal
+  OrdenMontajeReal,
+  IncidenciaComponenteMontaje,
+  TipoIncidenciaComponente,
+  ComponenteMontaje,
 } from "@/data/montajesData";
 import { getActiveUser } from "@/data/authData";
 import { detectRamKitInfo } from "@/data/compatibilidadPcData";
@@ -83,8 +89,12 @@ function formatCategoriaSticker(categoria?: string): string {
   return STICKER_CAT_LABELS[categoria] || categoria.replace(/_/g, " ");
 }
 
+function formatInlineText(value?: string | null): string {
+  return (value || "").replace(/\s*\r?\n\s*/g, " ").replace(/\s{2,}/g, " ").trim();
+}
+
 function getRealObservaciones(observaciones?: string | null): string | null {
-  const clean = (observaciones || "").trim();
+  const clean = formatInlineText(observaciones);
   if (!clean) return null;
   if (/^sin observaciones\.?$/i.test(clean)) return null;
   if (/^(Montaje de PC|Expansión de Notebook) registrad[oa] por .+$/i.test(clean)) return null;
@@ -101,6 +111,17 @@ export default function TecnicosDashboardPage() {
   // Estados de interacción y notificaciones
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isSendingWhatsApp, setIsSendingWhatsApp] = useState(false);
+
+  // Registro de fallo, cambio por fallo o ajuste técnico en componentes del montaje
+  const [incCompKey, setIncCompKey] = useState<string>("0");
+  const [incTipo, setIncTipo] = useState<TipoIncidenciaComponente>("CAMBIO_POR_FALLO");
+  const [incDetalle, setIncDetalle] = useState("");
+  const [incReemplazo, setIncReemplazo] = useState("");
+  const [incActualizarPieza, setIncActualizarPieza] = useState(false);
+  const [incNuevoSku, setIncNuevoSku] = useState("");
+  const [incNuevoSerial, setIncNuevoSerial] = useState("");
+  const [isSavingIncidencia, setIsSavingIncidencia] = useState(false);
+  const prevDetailIdRef = useRef<string | null>(null);
 
   // Filtros interactivos
   const [searchTerm, setSearchTerm] = useState("");
@@ -128,6 +149,13 @@ export default function TecnicosDashboardPage() {
       vendedorFilter?: string;
       detailOrderId?: string | null;
       certOrderId?: string | null;
+      incCompKey?: string;
+      incTipo?: TipoIncidenciaComponente;
+      incDetalle?: string;
+      incReemplazo?: string;
+      incActualizarPieza?: boolean;
+      incNuevoSku?: string;
+      incNuevoSerial?: string;
     }>("tecnicos_workspace");
 
     if (draft) {
@@ -136,6 +164,7 @@ export default function TecnicosDashboardPage() {
       if (draft.tecnicoFilter) setTecnicoFilter(draft.tecnicoFilter);
       if (draft.vendedorFilter) setVendedorFilter(draft.vendedorFilter);
       if (draft.detailOrderId) {
+        prevDetailIdRef.current = draft.detailOrderId;
         const ord = loadedMontajes.find((m) => m.id === draft.detailOrderId);
         if (ord) setSelectedOrderForDetail(ord);
       }
@@ -143,6 +172,15 @@ export default function TecnicosDashboardPage() {
         const ord = loadedMontajes.find((m) => m.id === draft.certOrderId);
         if (ord) setSelectedOrderForCert(ord);
       }
+      if (typeof draft.incCompKey === "string") setIncCompKey(draft.incCompKey);
+      if (draft.incTipo) setIncTipo(draft.incTipo);
+      if (typeof draft.incDetalle === "string") setIncDetalle(draft.incDetalle);
+      if (typeof draft.incReemplazo === "string") setIncReemplazo(draft.incReemplazo);
+      if (typeof draft.incActualizarPieza === "boolean") {
+        setIncActualizarPieza(draft.incActualizarPieza);
+      }
+      if (typeof draft.incNuevoSku === "string") setIncNuevoSku(draft.incNuevoSku);
+      if (typeof draft.incNuevoSerial === "string") setIncNuevoSerial(draft.incNuevoSerial);
     }
     draftHydratedRef.current = true;
 
@@ -186,6 +224,13 @@ export default function TecnicosDashboardPage() {
     vendedorFilter,
     detailOrderId: selectedOrderForDetail?.id || null,
     certOrderId: selectedOrderForCert?.id || null,
+    incCompKey,
+    incTipo,
+    incDetalle,
+    incReemplazo,
+    incActualizarPieza,
+    incNuevoSku,
+    incNuevoSerial,
   });
 
   useEffect(() => {
@@ -198,6 +243,13 @@ export default function TecnicosDashboardPage() {
     vendedorFilter,
     selectedOrderForDetail,
     selectedOrderForCert,
+    incCompKey,
+    incTipo,
+    incDetalle,
+    incReemplazo,
+    incActualizarPieza,
+    incNuevoSku,
+    incNuevoSerial,
   ]);
 
   useFlushDraftBeforeLogout(() => {
@@ -205,6 +257,38 @@ export default function TecnicosDashboardPage() {
       saveWorkDraft("tecnicos_workspace", buildTecnicosDraft());
     }
   });
+
+  useEffect(() => {
+    if (!draftHydratedRef.current) return;
+    const nextId = selectedOrderForDetail?.id || null;
+    if (nextId !== prevDetailIdRef.current) {
+      prevDetailIdRef.current = nextId;
+      if (nextId && selectedOrderForDetail) {
+        setIncCompKey(selectedOrderForDetail.componentes.length > 0 ? "0" : "GENERAL");
+        setIncTipo("CAMBIO_POR_FALLO");
+        setIncDetalle("");
+        setIncReemplazo("");
+        setIncActualizarPieza(false);
+        setIncNuevoSku("");
+        setIncNuevoSerial("");
+      }
+    }
+  }, [selectedOrderForDetail]);
+
+  useEffect(() => {
+    if (selectedOrderForDetail) {
+      const fresh = montajes.find((m) => m.id === selectedOrderForDetail.id);
+      if (fresh && fresh !== selectedOrderForDetail) {
+        setSelectedOrderForDetail(fresh);
+      }
+    }
+    if (selectedOrderForCert) {
+      const freshCert = montajes.find((m) => m.id === selectedOrderForCert.id);
+      if (freshCert && freshCert !== selectedOrderForCert) {
+        setSelectedOrderForCert(freshCert);
+      }
+    }
+  }, [montajes, selectedOrderForDetail, selectedOrderForCert]);
 
   // Activar clase compacta de impresión térmica 80mm mientras está abierto el modal de sticker
   useEffect(() => {
@@ -244,6 +328,7 @@ export default function TecnicosDashboardPage() {
         facturasAdicionales: order.facturasAdicionales,
         componentes: order.componentes || [],
         observaciones: getRealObservaciones(order.observaciones) || undefined,
+        incidenciasComponentes: order.incidenciasComponentes,
       });
 
       const res = await fetch("/api/whatsapp/send", {
@@ -325,6 +410,109 @@ export default function TecnicosDashboardPage() {
     const updated = updateMontajeTecnico(id, tecnico);
     setMontajes(updated);
     showToast(`Orden ${id} asignada a ${tecnico}`);
+  };
+
+  const handleRegistrarIncidencia = async () => {
+    if (!selectedOrderForDetail) return;
+    const detalleInline = formatInlineText(incDetalle);
+    if (!detalleInline) {
+      showToast("Describa brevemente la falla detectada o qué se hizo para que funcione.");
+      return;
+    }
+
+    const compIdx = incCompKey === "GENERAL" ? -1 : parseInt(incCompKey, 10);
+    const comp =
+      compIdx >= 0 && compIdx < selectedOrderForDetail.componentes.length
+        ? selectedOrderForDetail.componentes[compIdx]
+        : null;
+
+    let updatedComponentes: ComponenteMontaje[] | undefined;
+    const nuevoSkuClean = incNuevoSku.trim();
+    const nuevoSerialClean = incNuevoSerial.trim();
+    if (comp && incTipo === "CAMBIO_POR_FALLO" && incActualizarPieza && (nuevoSkuClean || nuevoSerialClean)) {
+      updatedComponentes = selectedOrderForDetail.componentes.map((c, idx) =>
+        idx === compIdx
+          ? {
+              ...c,
+              sku: nuevoSkuClean || c.sku,
+              seriales: nuevoSerialClean || c.seriales,
+            }
+          : c
+      );
+    }
+
+    const now = new Date();
+    const fechaStr = `${now.toLocaleDateString("es-PY", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+    })} ${now.toLocaleTimeString("es-PY", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    })}`;
+
+    const nuevaIncidencia: IncidenciaComponenteMontaje = {
+      id: `INC-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      sku: comp?.sku || "",
+      categoria: comp?.categoria || "OTROS",
+      descripcionComponente: comp?.descripcion || "Componente general del equipo",
+      tipo: incTipo,
+      detalle: detalleInline,
+      ...(incTipo === "CAMBIO_POR_FALLO" && formatInlineText(incReemplazo)
+        ? { reemplazo: formatInlineText(incReemplazo) }
+        : {}),
+      ...(incTipo === "CAMBIO_POR_FALLO" && nuevoSkuClean ? { nuevoSku: nuevoSkuClean } : {}),
+      ...(incTipo === "CAMBIO_POR_FALLO" && nuevoSerialClean ? { nuevoSerial: nuevoSerialClean } : {}),
+      fecha: fechaStr,
+      tecnico:
+        selectedOrderForDetail.tecnico && selectedOrderForDetail.tecnico !== "Sin Asignar"
+          ? selectedOrderForDetail.tecnico
+          : undefined,
+    };
+
+    const nextIncidencias = [
+      ...(selectedOrderForDetail.incidenciasComponentes || []),
+      nuevaIncidencia,
+    ];
+
+    setIsSavingIncidencia(true);
+    try {
+      const updated = await updateMontajeIncidenciasAsync(
+        selectedOrderForDetail.id,
+        nextIncidencias,
+        updatedComponentes
+      );
+      setMontajes(updated);
+      const syncedOrd = updated.find((m) => m.id === selectedOrderForDetail.id);
+      if (syncedOrd) setSelectedOrderForDetail(syncedOrd);
+      setIncDetalle("");
+      setIncReemplazo("");
+      setIncActualizarPieza(false);
+      setIncNuevoSku("");
+      setIncNuevoSerial("");
+      showToast("Incidencia técnica guardada en la orden.");
+    } finally {
+      setIsSavingIncidencia(false);
+    }
+  };
+
+  const handleEliminarIncidencia = async (orderId: string, incId: string) => {
+    const target = montajes.find((m) => m.id === orderId) || selectedOrderForDetail;
+    if (!target) return;
+    const nextIncidencias = (target.incidenciasComponentes || []).filter(
+      (item) => item.id !== incId
+    );
+    setIsSavingIncidencia(true);
+    try {
+      const updated = await updateMontajeIncidenciasAsync(orderId, nextIncidencias);
+      setMontajes(updated);
+      const syncedOrd = updated.find((m) => m.id === orderId);
+      if (syncedOrd) setSelectedOrderForDetail(syncedOrd);
+      showToast("Incidencia eliminada de la orden.");
+    } finally {
+      setIsSavingIncidencia(false);
+    }
   };
 
   // Resumen inteligente del hardware
@@ -969,9 +1157,26 @@ export default function TecnicosDashboardPage() {
                         <div className="line-clamp-2 text-xs sm:text-sm leading-relaxed font-medium" title={getHardwareSummary(order)}>
                           {getHardwareSummary(order)}
                         </div>
-                        <span className="text-xs text-neutral-600 font-mono font-semibold mt-1 inline-block">
-                          {order.componentes.length} piezas verificadas
-                        </span>
+                        <div className="mt-1 flex items-center gap-2 flex-wrap">
+                          <span className="text-xs text-neutral-600 font-mono font-semibold">
+                            {order.componentes.length} piezas verificadas
+                          </span>
+                          {order.incidenciasComponentes &&
+                            order.incidenciasComponentes.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedOrderForDetail(order)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#E76F51]/15 border border-[#E76F51] text-[#9E2A15] text-[10px] font-mono font-bold hover:bg-[#E76F51]/25 cursor-pointer transition-colors"
+                                title="Ver fallas, cambios o ajustes registrados en taller"
+                              >
+                                <AlertTriangle className="w-3 h-3" />
+                                {order.incidenciasComponentes.length}{" "}
+                                {order.incidenciasComponentes.length === 1
+                                  ? "incidencia"
+                                  : "incidencias"}
+                              </button>
+                            )}
+                        </div>
                       </td>
 
                       {/* Técnico Responsable */}
@@ -1097,7 +1302,7 @@ export default function TecnicosDashboardPage() {
         {/* Modal de Detalle Completo de la Orden (Neo-Brutalismo Retro) */}
         {selectedOrderForDetail && (
           <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-2 sm:p-4 animate-in fade-in">
-            <div className="bg-[#FFFDF9] rounded-xl max-w-[96vw] sm:max-w-xl w-full p-4 sm:p-6 shadow-[4px_4px_0px_#000] sm:shadow-[6px_6px_0px_#000] space-y-4 border-2 border-black max-h-[94dvh] overflow-y-auto overscroll-contain">
+            <div className="bg-[#FFFDF9] rounded-xl max-w-[96vw] sm:max-w-2xl w-full p-4 sm:p-6 shadow-[4px_4px_0px_#000] sm:shadow-[6px_6px_0px_#000] space-y-4 border-2 border-black max-h-[94dvh] overflow-y-auto overscroll-contain">
               
               <div className="flex items-start justify-between gap-2 border-b-2 border-black pb-3">
                 <div className="min-w-0">
@@ -1242,15 +1447,251 @@ export default function TecnicosDashboardPage() {
 
               {/* Observaciones */}
               {detailObservaciones && (
-                <div className="text-xs space-y-1 bg-[#FFD23F]/20 border-2 border-black p-2.5 rounded-lg shadow-[2px_2px_0px_#000]">
-                  <span className="font-heading font-extrabold text-black block text-[10px] uppercase">
-                    Instrucciones &amp; Observaciones:
-                  </span>
+                <div className="text-xs bg-[#FFD23F]/20 border-2 border-black p-2.5 rounded-lg shadow-[2px_2px_0px_#000]">
                   <p className="text-neutral-900 text-[11px] leading-relaxed font-medium">
-                    {detailObservaciones}
+                    <span className="font-heading font-extrabold text-black uppercase mr-1.5">
+                      Instrucciones &amp; Observaciones:
+                    </span>
+                    {formatInlineText(detailObservaciones)}
                   </p>
                 </div>
               )}
+
+              {/* Incidencias, Fallos, Cambios o Ajustes Técnicos en Taller */}
+              <div className="border-2 border-black rounded-lg p-3 bg-[#FAF6EE] shadow-[2px_2px_0px_#000] space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 text-[#E76F51] shrink-0" />
+                    <span className="text-xs font-heading font-extrabold text-black uppercase">
+                      Fallo, Cambio o Ajuste Técnico de Componente
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-white border border-black text-neutral-800">
+                    {selectedOrderForDetail.incidenciasComponentes?.length || 0} registradas
+                  </span>
+                </div>
+
+                {/* Formulario compacto de registro */}
+                <div className="space-y-2.5 bg-white border-2 border-black rounded-lg p-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-mono font-bold uppercase text-neutral-700 block">
+                        Componente afectado *
+                      </label>
+                      <CleanSelect
+                        value={incCompKey}
+                        onChange={(val) => {
+                          setIncCompKey(val || "GENERAL");
+                        }}
+                        options={[
+                          ...selectedOrderForDetail.componentes.map((c, idx) => ({
+                            value: String(idx),
+                            label: `[${c.categoria}] ${formatearNombreComponenteBasico(
+                              c.descripcion,
+                              c.categoria
+                            )}${c.sku ? ` · SKU ${c.sku}` : ""}`,
+                          })),
+                          {
+                            value: "GENERAL",
+                            label: "GENERAL / OTRO COMPONENTE DEL EQUIPO",
+                          },
+                        ]}
+                        size="sm"
+                        fullWidth
+                        dropdownWidth="w-full"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-mono font-bold uppercase text-neutral-700 block">
+                        Acción / Tipo de incidencia
+                      </label>
+                      <div className="grid grid-cols-3 gap-1">
+                        {[
+                          { id: "CAMBIO_POR_FALLO" as const, label: "Cambio x Fallo" },
+                          { id: "AJUSTE_PARA_FUNCIONAR" as const, label: "Ajuste / Fix" },
+                          { id: "FALLA_DETECTADA" as const, label: "Solo Falla" },
+                        ].map((opt) => {
+                          const active = incTipo === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setIncTipo(opt.id)}
+                              className={`px-1.5 py-1.5 rounded border-2 border-black text-[10px] font-heading font-extrabold cursor-pointer transition-all truncate ${
+                                active
+                                  ? opt.id === "CAMBIO_POR_FALLO"
+                                    ? "bg-[#E76F51] text-white shadow-[1px_1px_0px_#000]"
+                                    : opt.id === "AJUSTE_PARA_FUNCIONAR"
+                                    ? "bg-[#2A9D8F] text-white shadow-[1px_1px_0px_#000]"
+                                    : "bg-[#FFD23F] text-black shadow-[1px_1px_0px_#000]"
+                                  : "bg-[#FAF6EE] text-black hover:bg-neutral-100"
+                              }`}
+                              title={opt.label}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-mono font-bold uppercase text-neutral-700 block">
+                      Falla detectada o qué se tuvo que hacer para que funcione *
+                    </label>
+                    <input
+                      type="text"
+                      value={incDetalle}
+                      onChange={(e) => setIncDetalle(e.target.value.replace(/\r?\n/g, " "))}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void handleRegistrarIncidencia();
+                        }
+                      }}
+                      placeholder={
+                        incTipo === "CAMBIO_POR_FALLO"
+                          ? "Ej: GPU no daba imagen en banco, se reemplazó por otra unidad nueva"
+                          : incTipo === "AJUSTE_PARA_FUNCIONAR"
+                          ? "Ej: Se actualizó BIOS F32 para reconocer el procesador Ryzen / perfil XMP"
+                          : "Ej: Puerto HDMI sin señal en pruebas iniciales"
+                      }
+                      className="w-full px-2.5 py-1.5 text-xs bg-[#FFFDF9] border-2 border-black rounded-md font-medium text-black placeholder:text-neutral-400 focus:outline-none focus:bg-white"
+                    />
+                  </div>
+
+                  {incTipo === "CAMBIO_POR_FALLO" && (
+                    <div className="space-y-2 pt-1 border-t border-black/15">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-mono font-bold uppercase text-neutral-700 block">
+                          Pieza / Modelo de reemplazo o detalle del cambio (opcional)
+                        </label>
+                        <input
+                          type="text"
+                          value={incReemplazo}
+                          onChange={(e) => setIncReemplazo(e.target.value.replace(/\r?\n/g, " "))}
+                          placeholder="Ej: Mismo modelo nuevo sellado / Asus Dual RTX 3050..."
+                          className="w-full px-2.5 py-1.5 text-xs bg-[#FFFDF9] border-2 border-black rounded-md font-medium text-black placeholder:text-neutral-400 focus:outline-none focus:bg-white"
+                        />
+                      </div>
+
+                      {incCompKey !== "GENERAL" && (
+                        <div className="space-y-1.5">
+                          <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-black cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={incActualizarPieza}
+                              onChange={(e) => setIncActualizarPieza(e.target.checked)}
+                              className="w-3.5 h-3.5 accent-black cursor-pointer"
+                            />
+                            <RefreshCw className="w-3 h-3 text-[#2A9D8F]" />
+                            Actualizar SKU / Serial del componente reemplazado en la orden
+                          </label>
+                          {incActualizarPieza && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              <input
+                                type="text"
+                                value={incNuevoSku}
+                                onChange={(e) => setIncNuevoSku(e.target.value.replace(/\r?\n/g, ""))}
+                                placeholder="Nuevo SKU (si cambió)"
+                                className="w-full px-2.5 py-1 text-xs font-mono bg-[#FFFDF9] border-2 border-black rounded-md text-black placeholder:text-neutral-400"
+                              />
+                              <input
+                                type="text"
+                                value={incNuevoSerial}
+                                onChange={(e) => setIncNuevoSerial(e.target.value.replace(/\r?\n/g, ""))}
+                                placeholder="Nuevo Serial / S/N físico"
+                                className="w-full px-2.5 py-1 text-xs font-mono bg-[#FFFDF9] border-2 border-black rounded-md text-black placeholder:text-neutral-400"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={isSavingIncidencia || !incDetalle.trim()}
+                      onClick={() => void handleRegistrarIncidencia()}
+                      className="px-3 py-1.5 bg-black hover:bg-neutral-800 disabled:opacity-45 text-[#FFD23F] text-xs font-heading font-extrabold rounded-md border-2 border-black shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer transition-all"
+                    >
+                      {isSavingIncidencia ? "Guardando..." : "+ Guardar Incidencia"}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Historial de incidencias guardadas */}
+                {selectedOrderForDetail.incidenciasComponentes &&
+                  selectedOrderForDetail.incidenciasComponentes.length > 0 && (
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+                      {selectedOrderForDetail.incidenciasComponentes.map((inc) => {
+                        const badgeClass =
+                          inc.tipo === "CAMBIO_POR_FALLO"
+                            ? "bg-[#E76F51] text-white"
+                            : inc.tipo === "AJUSTE_PARA_FUNCIONAR"
+                            ? "bg-[#2A9D8F] text-white"
+                            : "bg-[#FFD23F] text-black";
+                        const badgeLabel =
+                          inc.tipo === "CAMBIO_POR_FALLO"
+                            ? "Cambio x Fallo"
+                            : inc.tipo === "AJUSTE_PARA_FUNCIONAR"
+                            ? "Ajuste Técnico"
+                            : "Falla Detectada";
+                        return (
+                          <div
+                            key={inc.id}
+                            className="bg-white border-2 border-black rounded-md p-2 text-xs flex items-start justify-between gap-2 shadow-[1px_1px_0px_#000]"
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span
+                                  className={`text-[9.5px] font-mono font-extrabold px-1.5 py-0.5 rounded border border-black uppercase ${badgeClass}`}
+                                >
+                                  {badgeLabel}
+                                </span>
+                                <span className="font-bold text-black">
+                                  {formatearNombreComponenteBasico(
+                                    inc.descripcionComponente,
+                                    inc.categoria
+                                  )}
+                                </span>
+                                {inc.sku && (
+                                  <span className="text-[10px] font-mono text-neutral-600 font-semibold">
+                                    (SKU: {inc.sku})
+                                  </span>
+                                )}
+                                <span className="text-[10px] font-mono text-neutral-500">
+                                  · {inc.fecha}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-neutral-900 font-medium leading-snug">
+                                {formatInlineText(inc.detalle)}
+                                {inc.reemplazo ? ` → Reemplazo: ${formatInlineText(inc.reemplazo)}` : ""}
+                                {inc.nuevoSku ? ` · Nuevo SKU: ${inc.nuevoSku}` : ""}
+                                {inc.nuevoSerial ? ` · Nuevo S/N: ${inc.nuevoSerial}` : ""}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={isSavingIncidencia}
+                              onClick={() =>
+                                void handleEliminarIncidencia(selectedOrderForDetail.id, inc.id)
+                              }
+                              className="text-neutral-500 hover:text-[#E76F51] font-bold text-xs px-1 cursor-pointer shrink-0"
+                              title="Eliminar incidencia"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+              </div>
 
               {/* Botones de acción */}
               <div className="pt-3 border-t-2 border-black flex flex-col sm:flex-row items-center justify-between gap-2">
@@ -1759,17 +2200,49 @@ export default function TecnicosDashboardPage() {
                   </div>
                 </div>
 
-                {/* Observaciones (Solo si el campo está rellenado) */}
+                {/* Observaciones (Solo si el campo está rellenado, continuo en línea) */}
                 {stickerObservaciones && (
                   <div className="mt-1.5 border-2 border-black p-1.5 bg-white">
-                    <span className="text-[9px] font-mono font-black uppercase text-black block mb-0.5 thermal-label">
-                      OBSERVACIONES:
-                    </span>
-                    <p className="text-[10px] text-black leading-snug whitespace-pre-wrap break-words font-black thermal-value">
-                      {stickerObservaciones}
+                    <p className="text-[10px] text-black leading-snug break-words font-black thermal-value">
+                      <span className="text-[9px] font-mono font-black uppercase text-black mr-1 thermal-label">
+                        OBSERVACIONES:
+                      </span>
+                      {formatInlineText(stickerObservaciones)}
                     </p>
                   </div>
                 )}
+
+                {/* Incidencias / Cambios o Ajustes Técnicos (si existen en taller) */}
+                {selectedOrderForCert.incidenciasComponentes &&
+                  selectedOrderForCert.incidenciasComponentes.length > 0 && (
+                    <div className="mt-1.5 border-2 border-black p-1.5 bg-white space-y-1">
+                      <span className="text-[9px] font-mono font-black uppercase text-black block thermal-label">
+                        INCIDENCIAS / CAMBIOS TALLER:
+                      </span>
+                      {selectedOrderForCert.incidenciasComponentes.map((inc) => {
+                        const tipoShort =
+                          inc.tipo === "CAMBIO_POR_FALLO"
+                            ? "CAMBIO"
+                            : inc.tipo === "AJUSTE_PARA_FUNCIONAR"
+                            ? "AJUSTE"
+                            : "FALLA";
+                        return (
+                          <p
+                            key={inc.id}
+                            className="text-[9.5px] font-mono text-black leading-tight break-words font-bold thermal-value"
+                          >
+                            [{tipoShort}]{" "}
+                            {formatearNombreComponenteBasico(
+                              inc.descripcionComponente,
+                              inc.categoria
+                            )}
+                            : {formatInlineText(inc.detalle)}
+                            {inc.reemplazo ? ` -> ${formatInlineText(inc.reemplazo)}` : ""}
+                          </p>
+                        );
+                      })}
+                    </div>
+                  )}
 
                 {/* Garantía de Componentes (Solo en Montaje Finalizado / Para Entregar) */}
                 {effectiveIsFinalizado && (

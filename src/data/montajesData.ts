@@ -194,6 +194,25 @@ export interface FacturaAdicionalMontaje {
   fecha_facturacion: string;
 }
 
+export type TipoIncidenciaComponente =
+  | "CAMBIO_POR_FALLO"
+  | "AJUSTE_PARA_FUNCIONAR"
+  | "FALLA_DETECTADA";
+
+export interface IncidenciaComponenteMontaje {
+  id: string;
+  sku: string;
+  categoria: string;
+  descripcionComponente: string;
+  tipo: TipoIncidenciaComponente;
+  detalle: string;
+  reemplazo?: string;
+  nuevoSku?: string;
+  nuevoSerial?: string;
+  fecha: string;
+  tecnico?: string;
+}
+
 export interface OrdenMontajeReal {
   id: string; // Ej: "MNT-966565"
   nro_reg: string; // Nro. Registro / Interno
@@ -213,6 +232,7 @@ export interface OrdenMontajeReal {
   consumoEstimado?: string;
   observaciones: string;
   componentes: ComponenteMontaje[];
+  incidenciasComponentes?: IncidenciaComponenteMontaje[];
 }
 
 import {
@@ -1172,6 +1192,51 @@ export function updateMontajeEstado(
   return updated;
 }
 
+export async function updateMontajeIncidenciasAsync(
+  id: string,
+  incidenciasComponentes: IncidenciaComponenteMontaje[],
+  updatedComponentes?: ComponenteMontaje[]
+): Promise<OrdenMontajeReal[]> {
+  const current = getStoredMontajes();
+  const updated = current.map((ord) =>
+    ord.id === id
+      ? {
+          ...ord,
+          incidenciasComponentes,
+          ...(updatedComponentes ? { componentes: updatedComponentes } : {}),
+        }
+      : ord
+  );
+  saveMontajes(updated);
+  markDirtyMontajeId(id);
+
+  if (typeof window !== "undefined") {
+    try {
+      const res = await fetch("/api/db", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "UPDATE_MONTAJE_INCIDENCIAS",
+          id,
+          incidenciasComponentes,
+          ...(updatedComponentes ? { componentes: updatedComponentes } : {}),
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.ok) {
+        clearDirtyMontajeIds([id]);
+        if (Array.isArray(json.data) && json.data.length > 0) {
+          return mergeAndSaveCloudMontajes(json.data as OrdenMontajeReal[]);
+        }
+      }
+    } catch (err) {
+      console.error("[MySQL Error Update Montaje Incidencias]", err);
+    }
+  }
+
+  return updated;
+}
+
 export function resetMontajes(): OrdenMontajeReal[] {
   if (typeof window !== "undefined") {
     clearDirtyMontajeIds();
@@ -1334,7 +1399,17 @@ function inferCategoriaComponente(desc: string, tipoServicio: "Montaje" | "Expan
   if (up.includes("NOTEBOOK") || up.startsWith("NB ")) return "NOTEBOOK";
   if (up.includes("CPU") || up.includes("RYZEN") || up.includes("CORE I") || up.includes("ULTRA ")) return "PROCESADOR";
   if (up.includes("MB ") || up.includes("PLACA") || up.includes("MOTHER")) return "PLACA_MADRE";
-  if (up.includes("VGA") || up.includes("RTX") || up.includes("RADEON") || up.includes("GTX")) return "GPU";
+  if (
+    up.includes("VGA") ||
+    up.includes("RTX") ||
+    up.includes("RADEON") ||
+    up.includes("GTX") ||
+    up.includes("GT ") ||
+    /\bGT\d{3,4}\b/.test(up) ||
+    up.includes("GEFORCE") ||
+    up.includes("QUADRO") ||
+    up.includes("ARC ")
+  ) return "GPU";
   if (up.includes("MEM ") || up.includes("DDR4") || up.includes("DDR5") || up.includes("SODIMM") || up.includes("RAM")) return "RAM";
   if (up.includes("SSD") || up.includes("NVME") || up.includes("HDD") || up.includes("M.2")) return "ALMACENAMIENTO";
   if (up.includes("FUENTE") || up.includes("PSU")) return "FUENTE";
@@ -2002,8 +2077,8 @@ export function formatearNombreComponenteBasico(raw: string, categoria?: string)
     s = s.replace(/\(\s*PC\s*\d+\s*\)/gi, "").trim();
   }
 
-  // Limpiar etiquetas de garantía ERP tipo 1GTA.BR, 1GTA, GTA.BR
-  s = s.replace(/\b\d+\s*GTA(?:\.[A-Z0-9]+)?\b/gi, "").replace(/\bGTA(?:\.[A-Z0-9]+)?\b/gi, "").trim();
+  // Limpiar etiquetas de garantía ERP tipo 1GTA.BR, 3GTA.BR-PY, 1GTA, GTA.BR
+  s = s.replace(/\b\d+\s*GTA(?:\.[A-Z0-9-]+)?\b/gi, "").replace(/\bGTA(?:\.[A-Z0-9-]+)?\b/gi, "").trim();
 
   // Caso especial cooler de fábrica
   if (/cooler\s+de\s+f[aá]brica/i.test(s) || /stock-cooler/i.test(s)) {
@@ -2120,20 +2195,26 @@ export function formatearNombreComponenteBasico(raw: string, categoria?: string)
     if (res.length > 5) return `${res}${pcSuffix}`;
   }
 
-  // 4. GPU / Tarjeta Gráfica (soporta ERP 'VGA GIGABYTE RTX5070 GAMING OC BLACK 12GB/GDDR7...' y Web)
+  // 4. GPU / Tarjeta Gráfica (soporta ERP 'VGA GIGABYTE RTX5070...', 'VGA GIGABYTE GT 710 2GB...' y Web)
   if (
     categoria === "GPU" ||
     /^VGA\s+/i.test(s) ||
-    (/GeForce|Radeon|RTX\s*\d{4}|GTX\s*\d{3,4}|RX\s*\d{3,4}/i.test(s) &&
+    (/GeForce|Radeon|RTX\s*\d{4}|RTX\s*A\d{3,4}|GTX\s*\d{3,4}|\bGT\s*\d{3,4}\b|\b(?:G|N)\s*210\b|Quadro|\bT(?:400|600|1000)\b|RX\s*\d{3,4}|\bARC\s*[AB]\d{3}\b/i.test(s) &&
       !/^NB\s+/i.test(s) &&
       categoria !== "NOTEBOOK")
   ) {
     const rtxMatch = s.match(/RTX\s*(\d{4})(?:\s*(TI|SUPER))?/i);
+    const rtxAMatch = s.match(/RTX\s*(A\d{3,4})\b/i);
     const gtxMatch = s.match(/GTX\s*(\d{3,4})(?:\s*(TI|SUPER))?/i);
+    const gtMatch = s.match(/\bGT\s*(\d{3,4})\b/i);
+    const gt210Match = s.match(/\b(?:G|N)\s*210\b/i);
+    const quadroTMatch = s.match(/\b(T(?:400|600|1000))\b/i);
     const rxMatch = s.match(/RX\s*(\d{3,4})(?:\s*(XT|XTX))?/i);
+    const radeonLegacyMatch = s.match(/\b(?:RADEON\s+)?(R[579]\s*\d{3}[A-Z]*|HD\s*\d{4})\b/i);
+    const arcMatch = s.match(/\bARC\s*([AB]\d{3})\b/i);
     const marcaRaw =
       s.match(
-        /\b(GIGABYTE|MSI|ASUS|ZOTAC|PALIT|PNY|SAPPHIRE|ASROCK|POWERCOLOR|XFX|KEEPDATA)\b/i
+        /\b(GIGABYTE|MSI|ASUS|ZOTAC|PALIT|PNY|SAPPHIRE|ASROCK|POWERCOLOR|XFX|KEEPDATA|GALAX|BIOSTAR|PELADN|SPARKLE|EVGA|INTEL|NVIDIA|AFOX|PCYES)\b/i
       )?.[0] || "";
     const marcaMap: Record<string, string> = {
       GIGABYTE: "Gigabyte",
@@ -2147,6 +2228,15 @@ export function formatearNombreComponenteBasico(raw: string, categoria?: string)
       POWERCOLOR: "PowerColor",
       XFX: "XFX",
       KEEPDATA: "Keepdata",
+      GALAX: "Galax",
+      BIOSTAR: "Biostar",
+      PELADN: "Peladn",
+      SPARKLE: "Sparkle",
+      EVGA: "EVGA",
+      INTEL: "Intel",
+      NVIDIA: "NVIDIA",
+      AFOX: "Afox",
+      PCYES: "PCYes",
     };
     const marca = marcaMap[marcaRaw.toUpperCase()] || marcaRaw;
     const vramMatch = s.match(/\b(\d{1,2})\s*GB\b/i) || s.match(/\b(\d{1,2})G\b/i);
@@ -2159,6 +2249,11 @@ export function formatearNombreComponenteBasico(raw: string, categoria?: string)
         .filter(Boolean)
         .join(" ")}${pcSuffix}`;
     }
+    if (rtxAMatch) {
+      return `${[marca || "NVIDIA", `RTX ${rtxAMatch[1].toUpperCase()}`, vram]
+        .filter(Boolean)
+        .join(" ")}${pcSuffix}`;
+    }
     if (gtxMatch) {
       const suffix = gtxMatch[2]
         ? ` ${gtxMatch[2].toUpperCase() === "TI" ? "Ti" : "Super"}`
@@ -2167,9 +2262,33 @@ export function formatearNombreComponenteBasico(raw: string, categoria?: string)
         .filter(Boolean)
         .join(" ")}${pcSuffix}`;
     }
+    if (gtMatch) {
+      return `${[marca, `GeForce GT ${gtMatch[1]}`, vram]
+        .filter(Boolean)
+        .join(" ")}${pcSuffix}`;
+    }
+    if (gt210Match) {
+      return `${[marca, "GeForce 210", vram].filter(Boolean).join(" ")}${pcSuffix}`;
+    }
+    if (quadroTMatch) {
+      return `${[marca || "NVIDIA", `Quadro ${quadroTMatch[1].toUpperCase()}`, vram]
+        .filter(Boolean)
+        .join(" ")}${pcSuffix}`;
+    }
     if (rxMatch) {
       const suffix = rxMatch[2] ? ` ${rxMatch[2].toUpperCase()}` : "";
       return `${[marca, `Radeon RX ${rxMatch[1]}${suffix}`, vram]
+        .filter(Boolean)
+        .join(" ")}${pcSuffix}`;
+    }
+    if (radeonLegacyMatch) {
+      return `${[marca, `Radeon ${radeonLegacyMatch[1].toUpperCase().replace(/\s+/g, " ")}`, vram]
+        .filter(Boolean)
+        .join(" ")}${pcSuffix}`;
+    }
+    if (arcMatch) {
+      const arcMarca = marca && marca !== "Intel" ? marca : "";
+      return `${[arcMarca, `Intel Arc ${arcMatch[1].toUpperCase()}`, vram]
         .filter(Boolean)
         .join(" ")}${pcSuffix}`;
     }
@@ -2433,6 +2552,7 @@ export function formatMontajeWhatsAppMessage(params: {
   facturasAdicionales?: FacturaAdicionalMontaje[];
   componentes: ComponenteMontaje[];
   observaciones?: string;
+  incidenciasComponentes?: IncidenciaComponenteMontaje[];
 }): string {
   const cant = Math.max(1, Number(params.cantidadEquipos) || 1);
   const clienteNombre = (params.cliente || "").trim() || "Cliente Sin Asignar";
@@ -2483,7 +2603,49 @@ export function formatMontajeWhatsAppMessage(params: {
     })
     .join("\n");
 
-  const obs = (params.observaciones || "").trim();
+  const obsInline = (params.observaciones || "")
+    .replace(/\s*\r?\n\s*/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+
+  const incidencias = Array.isArray(params.incidenciasComponentes)
+    ? params.incidenciasComponentes.filter((inc) => inc && inc.detalle?.trim())
+    : [];
+  const incidenciasBlock =
+    incidencias.length > 0
+      ? `\n\n🔧 *Incidencias / Cambios en Taller (${incidencias.length}):*\n${incidencias
+          .map((inc) => {
+            const tipoLabel =
+              inc.tipo === "CAMBIO_POR_FALLO"
+                ? "CAMBIO POR FALLO"
+                : inc.tipo === "AJUSTE_PARA_FUNCIONAR"
+                ? "AJUSTE TÉCNICO"
+                : "FALLA DETECTADA";
+            const compName = inc.descripcionComponente
+              ? formatearNombreComponenteBasico(inc.descripcionComponente, inc.categoria)
+              : "Componente general";
+            const skuPart = inc.sku ? ` (SKU: ${inc.sku})` : "";
+            const detalleInline = inc.detalle
+              .replace(/\s*\r?\n\s*/g, " ")
+              .replace(/\s{2,}/g, " ")
+              .trim();
+            const reemplazoInline = (inc.reemplazo || "")
+              .replace(/\s*\r?\n\s*/g, " ")
+              .replace(/\s{2,}/g, " ")
+              .trim();
+            const cambioExtra = [
+              reemplazoInline ? `Cambio: ${reemplazoInline}` : "",
+              inc.nuevoSku ? `Nuevo SKU: ${inc.nuevoSku}` : "",
+              inc.nuevoSerial ? `Nuevo S/N: ${inc.nuevoSerial}` : "",
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            return `  ▫️ [${tipoLabel}] ${compName}${skuPart}: ${detalleInline}${
+              cambioExtra ? ` → ${cambioExtra}` : ""
+            }`;
+          })
+          .join("\n")}`
+      : "";
 
   return `🛠️ *NISSEI TALLER DE MONTAJES · NUEVO INGRESO*
 Se ha registrado el ingreso a taller para el cliente *${clienteNombre}*:
@@ -2501,8 +2663,8 @@ Se ha registrado el ingreso a taller para el cliente *${clienteNombre}*:
 
 🧩 *Componentes de Hardware (${compCount} ${compCount === 1 ? "pieza" : "piezas"}):*
 ${compText || "  (Sin componentes cargados aún)"}${
-    obs
-      ? `\n\n📝 *Observaciones / Instrucciones del Vendedor:*\n${obs}`
+    obsInline
+      ? `\n\n📝 *Observaciones / Instrucciones del Vendedor:* ${obsInline}`
       : ""
-  }`;
+  }${incidenciasBlock}`;
 }
