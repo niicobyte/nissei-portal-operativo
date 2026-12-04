@@ -671,6 +671,8 @@ export async function POST(req: NextRequest) {
     // 5b. Actualización masiva desde CSV en Recepción Post-Venta
     if (action === "BULK_UPDATE_RECEPCION_CSV") {
       const { tickets = [], cambios = [], nuevasOrdenes = [] } = body;
+      const processedTicketIds = new Set<string>();
+      const finalizarTallerIds = new Set<string>();
 
       // Sincronización completa por lotes (100 filas por query) de tickets del CSV en MySQL
       if (Array.isArray(tickets) && tickets.length > 0) {
@@ -681,9 +683,19 @@ export async function POST(req: NextRequest) {
           const values: any[] = [];
           const placeholders = batch
             .map((t: any) => {
-              const isDelivered = String(t.estado || "").trim().toLowerCase() === "entregada";
+              const cleanId = String(t.idOrden).trim();
+              processedTicketIds.add(cleanId);
+              const estLower = String(t.estado || "").trim().toLowerCase();
+              const isDelivered = estLower === "entregada";
+              const origenVal = t.origen || "CSV";
+              if (
+                (origenVal === "RECIEN_ENTREGADO" || origenVal === "ESTADO_CAMBIADO") &&
+                (estLower.includes("reparada") || estLower === "entregada" || estLower === "qc")
+              ) {
+                finalizarTallerIds.add(cleanId);
+              }
               values.push(
-                t.idOrden,
+                cleanId,
                 t.codigoProducto || "",
                 t.cliente || "Cliente",
                 t.mensaje || "",
@@ -696,7 +708,7 @@ export async function POST(req: NextRequest) {
                 t.modelo || "",
                 t.serial || "S/N",
                 t.accesorios || null,
-                t.origen || (isDelivered ? "RECIEN_ENTREGADO" : "CSV")
+                origenVal === "CSV" && isDelivered ? "RECIEN_ENTREGADO" : origenVal
               );
               return "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
             })
@@ -721,7 +733,16 @@ export async function POST(req: NextRequest) {
                marca = VALUES(marca),
                modelo = VALUES(modelo),
                serial = VALUES(serial),
-               accesorios = COALESCE(VALUES(accesorios), accesorios)`,
+               accesorios = COALESCE(VALUES(accesorios), accesorios),
+               origen = CASE
+                 WHEN origen = 'NUEVO_INGRESO' THEN 'NUEVO_INGRESO'
+                 WHEN VALUES(origen) IN ('NUEVO_INGRESO', 'RECIEN_ENTREGADO', 'ESTADO_CAMBIADO') THEN VALUES(origen)
+                 ELSE origen
+               END,
+               recibido_en_deposito = CASE
+                 WHEN LOWER(TRIM(VALUES(estado))) = 'entregada' THEN 0
+                 ELSE recibido_en_deposito
+               END`,
             values
           );
         }
@@ -730,29 +751,47 @@ export async function POST(req: NextRequest) {
       if (Array.isArray(cambios) && cambios.length > 0) {
         for (const c of cambios) {
           if (!c || !c.idOrden) continue;
-          const isDelivered = String(c.estadoNuevo || "").trim().toLowerCase() === "entregada";
-          await pool.query(
-            `UPDATE recepcion_tickets
-             SET estado = ?,
-                 fecha_entregada = COALESCE(?, fecha_entregada),
-                 origen = CASE
-                   WHEN origen = 'NUEVO_INGRESO' THEN 'NUEVO_INGRESO'
-                   WHEN ? THEN 'RECIEN_ENTREGADO'
-                   ELSE 'ESTADO_CAMBIADO'
-                 END
-             WHERE id_orden = ?`,
-            [c.estadoNuevo || "", c.fechaEntregada || null, isDelivered, c.idOrden]
-          );
+          const cleanId = String(c.idOrden).trim();
+          const estLower = String(c.estadoNuevo || "").trim().toLowerCase();
+          const isDelivered = estLower === "entregada";
 
-          const estLower = String(c.estadoNuevo || "").toLowerCase();
           if (estLower.includes("reparada") || estLower === "entregada" || estLower === "qc") {
+            finalizarTallerIds.add(cleanId);
+          }
+
+          if (!processedTicketIds.has(cleanId)) {
             await pool.query(
-              `UPDATE taller_reparaciones
-               SET estado = 'FINALIZADA'
+              `UPDATE recepcion_tickets
+               SET estado = ?,
+                   fecha_entregada = COALESCE(?, fecha_entregada),
+                   origen = CASE
+                     WHEN origen = 'NUEVO_INGRESO' THEN 'NUEVO_INGRESO'
+                     WHEN ? THEN 'RECIEN_ENTREGADO'
+                     ELSE 'ESTADO_CAMBIADO'
+                   END,
+                   recibido_en_deposito = CASE
+                     WHEN ? THEN 0
+                     ELSE recibido_en_deposito
+                   END
                WHERE id_orden = ?`,
-              [c.idOrden]
+              [c.estadoNuevo || "", c.fechaEntregada || null, isDelivered, isDelivered, cleanId]
             );
           }
+        }
+      }
+
+      if (finalizarTallerIds.size > 0) {
+        const tallerIdsList = Array.from(finalizarTallerIds);
+        const BATCH_SIZE = 200;
+        for (let i = 0; i < tallerIdsList.length; i += BATCH_SIZE) {
+          const chunk = tallerIdsList.slice(i, i + BATCH_SIZE);
+          const placeholders = chunk.map(() => "?").join(", ");
+          await pool.query(
+            `UPDATE taller_reparaciones
+             SET estado = 'FINALIZADA'
+             WHERE id_orden IN (${placeholders})`,
+            chunk
+          );
         }
       }
 
@@ -761,88 +800,108 @@ export async function POST(req: NextRequest) {
         : [];
 
       if (validNuevas.length > 0) {
-        const BATCH_SIZE = 100;
-        for (let i = 0; i < validNuevas.length; i += BATCH_SIZE) {
-          const batch = validNuevas.slice(i, i + BATCH_SIZE);
-          const values: any[] = [];
-          const placeholders = batch
-            .map((t: any) => {
-              values.push(
-                t.idOrden,
-                t.codigoProducto || "",
-                t.cliente,
-                t.mensaje || "",
-                t.fechaIngreso || "",
-                t.fechaEntregada || null,
-                t.fechaVenta || null,
-                t.estado,
-                t.tipoComponente || "GENERAL",
-                t.marca || "",
-                t.modelo || "",
-                t.serial || "SIN SERIAL VISIBLE"
-              );
-              return "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'NUEVO_INGRESO')";
-            })
-            .join(", ");
+        const nuevasNotInTickets = validNuevas.filter(
+          (t: any) => !processedTicketIds.has(String(t.idOrden).trim())
+        );
+        if (nuevasNotInTickets.length > 0) {
+          const BATCH_SIZE = 100;
+          for (let i = 0; i < nuevasNotInTickets.length; i += BATCH_SIZE) {
+            const batch = nuevasNotInTickets.slice(i, i + BATCH_SIZE);
+            const values: any[] = [];
+            const placeholders = batch
+              .map((t: any) => {
+                values.push(
+                  String(t.idOrden).trim(),
+                  t.codigoProducto || "",
+                  t.cliente,
+                  t.mensaje || "",
+                  t.fechaIngreso || "",
+                  t.fechaEntregada || null,
+                  t.fechaVenta || null,
+                  t.estado,
+                  t.tipoComponente || "GENERAL",
+                  t.marca || "",
+                  t.modelo || "",
+                  t.serial || "SIN SERIAL VISIBLE"
+                );
+                return "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'NUEVO_INGRESO')";
+              })
+              .join(", ");
 
-          await pool.query(
-            `INSERT INTO recepcion_tickets
-             (id_orden, codigo_producto, cliente, mensaje, fecha_ingreso, fecha_entregada, fecha_venta, estado, tipo_componente, marca, modelo, serial, origen)
-             VALUES ${placeholders}
-             ON DUPLICATE KEY UPDATE
-               cliente = VALUES(cliente),
-               estado = VALUES(estado),
-               fecha_entregada = COALESCE(VALUES(fecha_entregada), fecha_entregada),
-               tipo_componente = VALUES(tipo_componente),
-               marca = VALUES(marca),
-               modelo = VALUES(modelo),
-               origen = 'NUEVO_INGRESO'`,
-            values
-          );
+            await pool.query(
+              `INSERT INTO recepcion_tickets
+               (id_orden, codigo_producto, cliente, mensaje, fecha_ingreso, fecha_entregada, fecha_venta, estado, tipo_componente, marca, modelo, serial, origen)
+               VALUES ${placeholders}
+               ON DUPLICATE KEY UPDATE
+                 cliente = VALUES(cliente),
+                 estado = VALUES(estado),
+                 fecha_entregada = COALESCE(VALUES(fecha_entregada), fecha_entregada),
+                 tipo_componente = VALUES(tipo_componente),
+                 marca = VALUES(marca),
+                 modelo = VALUES(modelo),
+                 origen = 'NUEVO_INGRESO'`,
+              values
+            );
+          }
         }
 
-        for (const t of validNuevas) {
+        const tallerNuevas = validNuevas.filter((t: any) => {
           const estLower = String(t.estado || "").toLowerCase();
-          if (
+          return (
             estLower.includes("reparación") ||
             estLower.includes("asignad") ||
             estLower.includes("asignacion") ||
             estLower.includes("repuesto") ||
             estLower === "qc" ||
             estLower.includes("reparada")
-          ) {
-            const { detalleReparacion, observaciones } = clasificarMensajeCSV(
-              t.mensaje,
-              t.estado
-            );
-            const estadoTaller =
-              estLower.includes("reparada") || estLower === "qc"
-                ? "FINALIZADA"
-                : "SIN_ASIGNAR";
+          );
+        });
+
+        if (tallerNuevas.length > 0) {
+          const BATCH_SIZE = 100;
+          for (let i = 0; i < tallerNuevas.length; i += BATCH_SIZE) {
+            const batch = tallerNuevas.slice(i, i + BATCH_SIZE);
+            const values: any[] = [];
+            const placeholders = batch
+              .map((t: any) => {
+                const estLower = String(t.estado || "").toLowerCase();
+                const { detalleReparacion, observaciones } = clasificarMensajeCSV(
+                  t.mensaje,
+                  t.estado
+                );
+                const estadoTaller =
+                  estLower.includes("reparada") || estLower === "qc"
+                    ? "FINALIZADA"
+                    : "SIN_ASIGNAR";
+                values.push(
+                  String(t.idOrden).trim(),
+                  t.codigoProducto || "",
+                  t.cliente,
+                  `${t.marca || ""} ${t.modelo || ""}`.trim() || t.tipoComponente || "EQUIPO",
+                  t.marca || "",
+                  t.modelo || "",
+                  t.tipoComponente || "GENERAL",
+                  t.serial || "SIN SERIAL VISIBLE",
+                  detalleReparacion,
+                  observaciones,
+                  t.mensaje || "",
+                  t.fechaIngreso || "",
+                  estadoTaller
+                );
+                return "(?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)";
+              })
+              .join(", ");
+
             await pool.query(
               `INSERT INTO taller_reparaciones
                (id_orden, codigo_producto, cliente, equipo, marca, modelo, tipo_componente, serial,
                 falla_reportada, detalle_reparacion, observaciones, mensaje_sati, fecha_ingreso, estado)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)
+               VALUES ${placeholders}
                ON DUPLICATE KEY UPDATE
                  cliente = VALUES(cliente),
                  equipo = VALUES(equipo),
                  estado = VALUES(estado)`,
-              [
-                t.idOrden,
-                t.codigoProducto || "",
-                t.cliente,
-                `${t.marca || ""} ${t.modelo || ""}`.trim() || t.tipoComponente || "EQUIPO",
-                t.marca || "",
-                t.modelo || "",
-                t.tipoComponente || "GENERAL",
-                t.serial || "SIN SERIAL VISIBLE",
-                detalleReparacion,
-                observaciones,
-                t.mensaje || "",
-                t.fechaIngreso || "",
-                estadoTaller,
-              ]
+              values
             );
           }
         }

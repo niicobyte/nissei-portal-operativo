@@ -75,6 +75,8 @@ import {
 import {
   getStoredTickets,
   fetchTicketsFromMySQL,
+  procesarActualizacionCSV,
+  ResultadoCargaCSV,
   sincronizarRecepcionCsvOnline,
 } from "@/data/recepcionData";
 import { SatiDepurationSummary } from "@/components/SatiDepurationSummary";
@@ -274,6 +276,9 @@ export default function RecepcionCdeDashboardPage() {
   // Subida y procesamiento de CSV
   const fileInputRef = useRef<HTMLInputElement>(null);
   const draftHydratedRef = useRef(false);
+  const csvUploadLockRef = useRef(false);
+  const cloudSyncEpochRef = useRef(0);
+  const hasHydratedFromCloudRef = useRef(false);
   const [isUploadingCSV, setIsUploadingCSV] = useState(false);
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
   const [csvReport, setCsvReport] = useState<
@@ -281,6 +286,8 @@ export default function RecepcionCdeDashboardPage() {
   >(null);
 
   const refreshCdeAndAsuFromCloud = async () => {
+    if (csvUploadLockRef.current) return;
+    const syncEpoch = ++cloudSyncEpochRef.current;
     const asuFallback = getStoredTickets();
     const cdeFallback = getStoredCdeTickets();
     try {
@@ -288,6 +295,10 @@ export default function RecepcionCdeDashboardPage() {
         fetchCdeTicketsFromMySQL().catch(() => cdeFallback),
         fetchTicketsFromMySQL().catch(() => asuFallback),
       ]);
+      hasHydratedFromCloudRef.current = true;
+      if (csvUploadLockRef.current || syncEpoch !== cloudSyncEpochRef.current) {
+        return;
+      }
       if (Array.isArray(dbCde) && Array.isArray(dbAsu)) {
         const liveCheckins = getStoredCdeCheckins();
         const liveOverrides = getStoredSatiOverrides();
@@ -436,6 +447,7 @@ export default function RecepcionCdeDashboardPage() {
 
   // Sincronizar y consolidar todas las órdenes recibidas, checkins y overrides con MySQL en la nube
   const handleSyncAllToCloud = async () => {
+    cloudSyncEpochRef.current++;
     setIsSyncingCloud(true);
     try {
       const overridesObj = getStoredSatiOverrides();
@@ -524,6 +536,10 @@ export default function RecepcionCdeDashboardPage() {
     const selectedFiles = Array.from(fileList);
     if (selectedFiles.length === 0) return;
 
+    csvUploadLockRef.current = true;
+    cloudSyncEpochRef.current++;
+    const openRowKey = selectedTicket?.rowKey || null;
+    const openTicketId = selectedTicket?.idOrden || null;
     setIsUploadingCSV(true);
     try {
       const { preparedSheets, fileNamesLabel } = await readMultipleSpreadsheetsForSati(selectedFiles);
@@ -563,58 +579,16 @@ export default function RecepcionCdeDashboardPage() {
       const hasAsu = parsed.asuRows.length > 0;
       const hasCde = parsed.cdeRows.length > 0;
 
-      const [resAsu, resCde] = await Promise.all([
-        hasAsu ? sincronizarRecepcionCsvOnline(parsed) : Promise.resolve(null),
-        hasCde ? sincronizarCdeCsvOnline(parsed) : Promise.resolve(null),
-      ]);
+      const baseAsu = getStoredTickets();
+      const baseCde = getStoredCdeTickets();
 
-      const [asuTickets, cdeTickets] = await Promise.all([
-        resAsu
-          ? Promise.resolve(resAsu.updatedTickets)
-          : fetchTicketsFromMySQL().catch(() => getStoredTickets()),
-        resCde
-          ? Promise.resolve(resCde.updatedTickets)
-          : fetchCdeTicketsFromMySQL().catch(() => getStoredCdeTickets()),
-      ]);
-
-      await yieldToBrowser();
-      const checkins = getStoredCdeCheckins();
-      const overrides = getStoredSatiOverrides();
-      const cross = getStoredSatiCrossMatches();
-      const unified = buildUnifiedSatiList(
-        cdeTickets,
-        asuTickets,
-        checkins,
-        overrides,
-        cross
-      );
-      setTickets(unified);
-
-      if (hasAsu && !hasCde) {
-        setViewScope((prev) => (prev === "CLIENTES_CDE" ? "DANESA" : prev));
-      }
-
-      const cambiosCde = resCde?.cambios ?? [];
-      const cambiosAsu: CambioEstadoCde[] = (resAsu?.cambios ?? []).map((c) => ({
-        idOrden: c.idOrden,
-        cliente: c.cliente,
-        equipo: c.equipo,
-        estadoAnterior: c.estadoAnterior,
-        estadoNuevo: c.estadoNuevo,
-        fechaEntregada: c.fechaEntregada,
-        esDanesa: isTicketDanesa(c.cliente),
-        enTransito: false,
-      }));
-      const combinedCambios = [...cambiosCde, ...cambiosAsu];
-
-      const totalFilasLeidas =
-        (resAsu?.totalFilasLeidas ?? 0) + (resCde?.totalFilasLeidas ?? 0);
-      const totalActualizadas =
-        (resAsu?.totalActualizadas ?? 0) + (resCde?.totalActualizadas ?? 0);
-      const totalNuevas = (resAsu?.totalNuevas ?? 0) + (resCde?.totalNuevas ?? 0);
-      const totalSinCambios =
-        (resAsu?.totalSinCambios ?? 0) + (resCde?.totalSinCambios ?? 0);
-      const totalEnTransitoNuevos = resCde?.totalEnTransitoNuevos ?? 0;
+      // 1. Actualización optimista INSTANTÁNEA en memoria, localStorage y UI
+      const localResAsu: ResultadoCargaCSV | null = hasAsu
+        ? procesarActualizacionCSV(parsed, baseAsu, { skipBackgroundSync: true })
+        : null;
+      const localResCde: ResultadoCargaCdeCSV | null = hasCde
+        ? procesarActualizacionCdeCSV(parsed, baseCde, { skipBackgroundSync: true })
+        : null;
 
       const origenLabel =
         hasAsu && hasCde
@@ -629,34 +603,150 @@ export default function RecepcionCdeDashboardPage() {
         second: "2-digit",
       });
 
-      setCsvReport({
-        updatedTickets: cdeTickets,
-        totalFilasLeidas,
-        totalActualizadas,
-        totalNuevas,
-        totalSinCambios,
-        totalEnTransitoNuevos,
-        depurationStats: parsed.depurationStats,
-        cambios: combinedCambios,
-        fileName: fileNamesLabel,
-        timestamp: nowStr,
-        origenLabel,
-      });
+      const buildCdeReportSnapshot = (
+        resAsuVal: ResultadoCargaCSV | null,
+        resCdeVal: ResultadoCargaCdeCSV | null,
+        cdeList: RecepcionCdeTicket[]
+      ) => {
+        const cambiosCde = resCdeVal?.cambios ?? [];
+        const cambiosAsu: CambioEstadoCde[] = (resAsuVal?.cambios ?? []).map((c) => ({
+          idOrden: c.idOrden,
+          cliente: c.cliente,
+          equipo: c.equipo,
+          estadoAnterior: c.estadoAnterior,
+          estadoNuevo: c.estadoNuevo,
+          fechaEntregada: c.fechaEntregada,
+          esDanesa: isTicketDanesa(c.cliente),
+          enTransito: false,
+        }));
+        return {
+          updatedTickets: cdeList,
+          totalFilasLeidas:
+            (resAsuVal?.totalFilasLeidas ?? 0) + (resCdeVal?.totalFilasLeidas ?? 0),
+          totalActualizadas:
+            (resAsuVal?.totalActualizadas ?? 0) + (resCdeVal?.totalActualizadas ?? 0),
+          totalNuevas: (resAsuVal?.totalNuevas ?? 0) + (resCdeVal?.totalNuevas ?? 0),
+          totalSinCambios:
+            (resAsuVal?.totalSinCambios ?? 0) + (resCdeVal?.totalSinCambios ?? 0),
+          totalEnTransitoNuevos: resCdeVal?.totalEnTransitoNuevos ?? 0,
+          depurationStats: parsed.depurationStats,
+          cambios: [...cambiosCde, ...cambiosAsu],
+          fileName: fileNamesLabel,
+          timestamp: nowStr,
+          origenLabel,
+        };
+      };
 
-      const totalModificadas = totalActualizadas + totalNuevas;
+      const instantAsu = localResAsu ? localResAsu.updatedTickets : baseAsu;
+      const instantCde = localResCde ? localResCde.updatedTickets : baseCde;
+      const instantUnified = buildUnifiedSatiList(
+        instantCde,
+        instantAsu,
+        getStoredCdeCheckins(),
+        getStoredSatiOverrides(),
+        getStoredSatiCrossMatches()
+      );
+      setTickets(instantUnified);
+      if (openTicketId) {
+        const refreshedOpen = instantUnified.find(
+          (t) => (openRowKey && t.rowKey === openRowKey) || t.idOrden === openTicketId
+        );
+        if (refreshedOpen) {
+          setSelectedTicket(refreshedOpen);
+        }
+      }
+
+      if (hasAsu && !hasCde) {
+        setViewScope((prev) => (prev === "CLIENTES_CDE" ? "DANESA" : prev));
+      }
+
+      const instantSnapshot = buildCdeReportSnapshot(localResAsu, localResCde, instantCde);
+      setCsvReport(instantSnapshot);
+      setIsUploadingCSV(false);
+
+      const instantModificadas = instantSnapshot.totalActualizadas + instantSnapshot.totalNuevas;
+      if (instantModificadas > 0) {
+        showToast(
+          `⚡ Actualizado al instante (${origenLabel}): ${instantSnapshot.totalActualizadas} cambiaron de estado${
+            instantSnapshot.totalNuevas > 0 ? ` y ${instantSnapshot.totalNuevas} nueva(s)` : ""
+          }. Guardando en MySQL...`
+        );
+      }
+
+      // 2. Persistencia en MySQL en segundo plano controlado por csvUploadLockRef
+      const skipReturnFromServer = hasHydratedFromCloudRef.current;
+      const [resAsu, resCde] = await Promise.all([
+        hasAsu
+          ? sincronizarRecepcionCsvOnline(parsed, baseAsu, {
+              precomputedResult: localResAsu ?? undefined,
+              skipReturnData: skipReturnFromServer,
+            })
+          : Promise.resolve(null),
+        hasCde
+          ? sincronizarCdeCsvOnline(parsed, baseCde, {
+              precomputedResult: localResCde ?? undefined,
+              skipReturnData: skipReturnFromServer,
+            })
+          : Promise.resolve(null),
+      ]);
+
+      const shouldReconcileFromCloud = Boolean(
+        !skipReturnFromServer ||
+          (resAsu && resAsu !== localResAsu) ||
+          (resCde && resCde !== localResCde)
+      );
+
+      let finalSnapshot = instantSnapshot;
+      if (shouldReconcileFromCloud) {
+        const [asuTickets, cdeTickets] = await Promise.all([
+          resAsu
+            ? Promise.resolve(resAsu.updatedTickets)
+            : (hasHydratedFromCloudRef.current
+                ? Promise.resolve(instantAsu)
+                : fetchTicketsFromMySQL().catch(() => instantAsu)),
+          resCde
+            ? Promise.resolve(resCde.updatedTickets)
+            : (hasHydratedFromCloudRef.current
+                ? Promise.resolve(instantCde)
+                : fetchCdeTicketsFromMySQL().catch(() => instantCde)),
+        ]);
+
+        await yieldToBrowser();
+        const unified = buildUnifiedSatiList(
+          cdeTickets,
+          asuTickets,
+          getStoredCdeCheckins(),
+          getStoredSatiOverrides(),
+          getStoredSatiCrossMatches()
+        );
+        setTickets(unified);
+        if (openTicketId) {
+          const updatedOpen = unified.find(
+            (t) => (openRowKey && t.rowKey === openRowKey) || t.idOrden === openTicketId
+          );
+          if (updatedOpen) {
+            setSelectedTicket(updatedOpen);
+          }
+        }
+        finalSnapshot = buildCdeReportSnapshot(resAsu, resCde, cdeTickets);
+        setCsvReport(finalSnapshot);
+        hasHydratedFromCloudRef.current = true;
+      }
+
+      const totalModificadas = finalSnapshot.totalActualizadas + finalSnapshot.totalNuevas;
       if (totalModificadas > 0) {
         showToast(
-          `Importación ${origenLabel} procesada: ${totalActualizadas} orden(es) actualizaron su estado${
-            totalNuevas > 0 ? ` y ${totalNuevas} nueva(s)` : ""
+          `✓ Importación ${origenLabel} guardada en MySQL: ${finalSnapshot.totalActualizadas} orden(es) actualizaron su estado${
+            finalSnapshot.totalNuevas > 0 ? ` y ${finalSnapshot.totalNuevas} nueva(s)` : ""
           }${
-            totalEnTransitoNuevos > 0
-              ? ` (${totalEnTransitoNuevos} pasaron a En Tránsito por transportadora)`
+            finalSnapshot.totalEnTransitoNuevos > 0
+              ? ` (${finalSnapshot.totalEnTransitoNuevos} pasaron a En Tránsito por transportadora)`
               : ""
           }.`
         );
       } else {
         showToast(
-          `Importación ${origenLabel} verificada (${totalFilasLeidas.toLocaleString()} órdenes): No se detectaron cambios de estado.`
+          `Importación ${origenLabel} verificada en MySQL (${finalSnapshot.totalFilasLeidas.toLocaleString()} órdenes): No se detectaron cambios de estado.`
         );
       }
     } catch (err: unknown) {
@@ -667,6 +757,8 @@ export default function RecepcionCdeDashboardPage() {
           : "Error al procesar o sincronizar los archivos SATI.";
       showToast(msg);
     } finally {
+      csvUploadLockRef.current = false;
+      cloudSyncEpochRef.current++;
       setIsUploadingCSV(false);
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
@@ -922,6 +1014,7 @@ export default function RecepcionCdeDashboardPage() {
 
   // Manejo de Checkin individual por fila única para aislar cada fila sin afectar otras
   const handleToggleCheckin = (ticketOrKey: RecepcionCdeTicket | string) => {
+    cloudSyncEpochRef.current++;
     const t = typeof ticketOrKey === "string" ? tickets.find((x) => x.rowKey === ticketOrKey) : ticketOrKey;
     const rowKey = typeof ticketOrKey === "string" ? ticketOrKey : ticketOrKey.rowKey || ticketOrKey.idOrden;
     const isCurrentlyRecibido = t ? isTicketRecibido(t) : false;
@@ -1051,6 +1144,7 @@ export default function RecepcionCdeDashboardPage() {
 
   // Ejecutar vinculación interactiva entre orden ASU y CDE
   const handleLinkCrossMatch = async (ticket: RecepcionCdeTicket, rawInputId: string) => {
+    cloudSyncEpochRef.current++;
     const cleanInput = rawInputId.replace(/[^0-9]/g, "").trim();
     if (!cleanInput) {
       showToast("Por favor ingrese un número de orden válido.");
@@ -1106,6 +1200,7 @@ export default function RecepcionCdeDashboardPage() {
   // Desvincular cruce existente
   const handleUnlinkCrossMatch = async (ticket: RecepcionCdeTicket) => {
     if (!ticket.idOrdenAsu || !ticket.idOrdenCde) return;
+    cloudSyncEpochRef.current++;
     try {
       removeSatiCrossMatchLocal(ticket.idOrdenAsu, ticket.idOrdenCde);
       await fetch("/api/db", {
@@ -1153,6 +1248,7 @@ export default function RecepcionCdeDashboardPage() {
   // Guardar modificaciones manuales de fechas y números de orden
   const handleSaveTicketEdits = async () => {
     if (!selectedTicket) return;
+    cloudSyncEpochRef.current++;
     setIsSavingEdits(true);
     try {
       const rowKey = selectedTicket.rowKey || selectedTicket.idOrden;

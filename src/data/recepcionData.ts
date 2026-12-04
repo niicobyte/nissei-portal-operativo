@@ -27307,6 +27307,7 @@ export const INITIAL_RECEPCION_DATA: RecepcionTicket[] = [
 
 export const STORAGE_KEY = 'nissei_recepcion_tickets_v1';
 export const RECEPCION_CUSTOM_DETAILS_STORAGE_KEY = 'nissei_recepcion_custom_details_v2';
+const CUSTOM_STATUS_TTL_MS = 2 * 60 * 1000;
 
 export interface RecepcionCustomDetails {
   estado?: string;
@@ -27318,6 +27319,64 @@ export interface RecepcionCustomDetails {
   dictamenTipo?: string;
   mensajeEditadoManualmente?: boolean;
   updatedAt?: string;
+}
+
+function isFreshCustomStatusOverride(custom?: RecepcionCustomDetails): boolean {
+  if (!custom?.updatedAt) return false;
+  const ts = Date.parse(custom.updatedAt);
+  if (Number.isNaN(ts)) return false;
+  return Math.abs(Date.now() - ts) < CUSTOM_STATUS_TTL_MS;
+}
+
+function stripStatusFieldsFromCustom(entry: RecepcionCustomDetails): RecepcionCustomDetails | null {
+  const rest: RecepcionCustomDetails = {
+    mensaje: entry.mensaje,
+    accesorios: entry.accesorios,
+    ubicacion: entry.ubicacion,
+    tecnico: entry.tecnico,
+    dictamenTipo: entry.dictamenTipo,
+    mensajeEditadoManualmente: entry.mensajeEditadoManualmente,
+    updatedAt: entry.updatedAt,
+  };
+  const hasUsefulFields =
+    rest.mensaje !== undefined ||
+    rest.accesorios !== undefined ||
+    rest.ubicacion !== undefined ||
+    rest.tecnico !== undefined ||
+    rest.dictamenTipo !== undefined ||
+    rest.mensajeEditadoManualmente !== undefined;
+  return hasUsefulFields ? rest : null;
+}
+
+export function purgeCustomStatusOverridesForIds(ids: Iterable<string>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const map = getStoredCustomDetails();
+    if (map.size === 0) return;
+    let changed = false;
+    for (const rawId of ids) {
+      const cleanId = String(rawId || '').trim();
+      if (!cleanId) continue;
+      const entry = map.get(cleanId);
+      if (!entry) continue;
+      if (entry.estado === undefined && entry.fechaEntregada === undefined) continue;
+      const cleaned = stripStatusFieldsFromCustom(entry);
+      if (cleaned) {
+        map.set(cleanId, cleaned);
+      } else {
+        map.delete(cleanId);
+      }
+      changed = true;
+    }
+    if (changed) {
+      localStorage.setItem(
+        RECEPCION_CUSTOM_DETAILS_STORAGE_KEY,
+        JSON.stringify(Object.fromEntries(map.entries()))
+      );
+    }
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function getStoredCustomDetails(): Map<string, RecepcionCustomDetails> {
@@ -27394,10 +27453,12 @@ export function getStoredTickets(): RecepcionTicket[] {
     return base.map((t: RecepcionTicket) => {
       const c = customMap.get(String(t.idOrden).trim());
       if (!c) return t;
+      const useFreshStatus = isFreshCustomStatusOverride(c);
       return {
         ...t,
-        estado: c.estado !== undefined ? c.estado : t.estado,
-        fechaEntregada: c.fechaEntregada !== undefined ? c.fechaEntregada : t.fechaEntregada,
+        estado: useFreshStatus && c.estado !== undefined ? c.estado : t.estado,
+        fechaEntregada:
+          useFreshStatus && c.fechaEntregada !== undefined ? c.fechaEntregada : t.fechaEntregada,
         mensaje: c.mensajeEditadoManualmente && c.mensaje !== undefined ? c.mensaje : (t.mensaje || c.mensaje || ''),
         accesorios: c.accesorios !== undefined ? c.accesorios : t.accesorios,
         ubicacion: c.ubicacion !== undefined ? c.ubicacion : t.ubicacion,
@@ -27510,12 +27571,17 @@ export function applyCloudRecepcionTickets(rawData: RecepcionTicket[]): Recepcio
     }
   } catch {}
 
+  const expiredStatusIds: string[] = [];
+
   const enriched: RecepcionTicket[] = rawData.map((t: RecepcionTicket) => {
     const cleanId = String(t.idOrden).trim();
-    const estLow = (t.estado || '').trim().toLowerCase();
     const initialEst = INITIAL_STATUS_MAP.get(cleanId);
     const local = localMap.get(cleanId);
     const custom = customMap.get(cleanId);
+    const useFreshStatus = isFreshCustomStatusOverride(custom);
+    if (custom && !useFreshStatus && (custom.estado !== undefined || custom.fechaEntregada !== undefined)) {
+      expiredStatusIds.push(cleanId);
+    }
 
     const finalAccesorios =
       custom?.accesorios !== undefined
@@ -27546,9 +27612,11 @@ export function applyCloudRecepcionTickets(rawData: RecepcionTicket[]): Recepcio
       custom?.dictamenTipo !== undefined
         ? custom.dictamenTipo
         : t.dictamenTipo;
-    const finalEstado = custom?.estado || t.estado || local?.estado || '';
+    const finalEstado =
+      (useFreshStatus ? custom?.estado : undefined) || t.estado || local?.estado || '';
+    const estLow = finalEstado.trim().toLowerCase();
     const finalFechaEntregada =
-      custom?.fechaEntregada !== undefined
+      useFreshStatus && custom?.fechaEntregada !== undefined
         ? custom.fechaEntregada
         : (t.fechaEntregada !== undefined ? t.fechaEntregada : local?.fechaEntregada);
 
@@ -27579,6 +27647,9 @@ export function applyCloudRecepcionTickets(rawData: RecepcionTicket[]): Recepcio
           initialEst !== 'entregada'),
     };
   });
+  if (expiredStatusIds.length > 0) {
+    purgeCustomStatusOverridesForIds(expiredStatusIds);
+  }
   saveTickets(enriched);
   return enriched;
 }
@@ -27898,7 +27969,16 @@ export function updateTicketDetails(
         dictamenTipo: updates.dictamenTipo,
         mensajeEditadoManualmente: updates.mensajeEditadoManualmente,
       }),
-    }).catch((err) => console.error('[MySQL Error Update Ticket Details]', err));
+    })
+      .then((res) => {
+        if (res.ok) {
+          clearStoredCustomDetails(idOrden);
+          if (updates.idOrdenCde) {
+            clearStoredCustomDetails(updates.idOrdenCde);
+          }
+        }
+      })
+      .catch((err) => console.error('[MySQL Error Update Ticket Details]', err));
   }
 
   return updated;
@@ -27946,7 +28026,13 @@ export function updateTicketStatus(idOrden: string, newStatus: string): Recepcio
         estado: newStatus,
         fechaEntregada: isDelivered ? nowDate : undefined,
       }),
-    }).catch((err) => console.error('[MySQL Error Update Ticket Status]', err));
+    })
+      .then((res) => {
+        if (res.ok) {
+          clearStoredCustomDetails(idOrden);
+        }
+      })
+      .catch((err) => console.error('[MySQL Error Update Ticket Status]', err));
   }
 
   return updated;
@@ -28460,6 +28546,42 @@ export function procesarActualizacionCSV(
   depurationStats.totalValidas = cleanIncomingMap.size;
   }
 
+  // Las actualizaciones entrantes desde Excel/CSV SATI tienen prioridad absoluta sobre cualquier
+  // override temporal de estado o fecha de entrega guardado en localStorage.
+  if (cleanIncomingMap.size > 0) {
+    purgeCustomStatusOverridesForIds(cleanIncomingMap.keys());
+    if (typeof window !== 'undefined') {
+      try {
+        const SATI_OVERRIDES_STORAGE_KEY = 'nissei_sati_ticket_overrides_v1';
+        const rawOv = localStorage.getItem(SATI_OVERRIDES_STORAGE_KEY);
+        if (rawOv) {
+          const parsedOv = JSON.parse(rawOv);
+          if (parsedOv && typeof parsedOv === 'object' && !Array.isArray(parsedOv)) {
+            let ovChanged = false;
+            for (const [id, inc] of cleanIncomingMap.entries()) {
+              const ovEntry = parsedOv[id];
+              const isEntregadaInc = inc.estado.toLowerCase().includes('entregada');
+              if (
+                ovEntry &&
+                typeof ovEntry === 'object' &&
+                ovEntry.fechaEntregadaAsu === '' &&
+                (isEntregadaInc || Boolean(inc.fechaEntregada))
+              ) {
+                delete ovEntry.fechaEntregadaAsu;
+                ovChanged = true;
+              }
+            }
+            if (ovChanged) {
+              localStorage.setItem(SATI_OVERRIDES_STORAGE_KEY, JSON.stringify(parsedOv));
+            }
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }
+
   // Mapa rápido por idOrden
   const ticketMap = new Map<string, number>();
   baseTickets.forEach((t, index) => {
@@ -28501,6 +28623,11 @@ export function procesarActualizacionCSV(
           recordStoredId(ENTREGADOS_RECIENTES_STORAGE_KEY, rawId);
         }
 
+        const resolvedMensaje =
+          actual.mensajeEditadoManualmente && actual.mensaje
+            ? actual.mensaje
+            : (mensajeCSV !== undefined && mensajeCSV !== '' ? mensajeCSV : actual.mensaje);
+
         const updatedTicket: RecepcionTicket = {
           ...actual,
           cliente: effectiveCliente,
@@ -28510,7 +28637,8 @@ export function procesarActualizacionCSV(
           tipoComponente: effectiveTipo,
           estado: rawNuevoEstado,
           fechaEntregada: fechaEntregadaCSV || actual.fechaEntregada,
-          mensaje: mensajeCSV !== undefined && mensajeCSV !== '' ? mensajeCSV : actual.mensaje,
+          mensaje: resolvedMensaje,
+          recibidoEnDeposito: isDelivered ? false : actual.recibidoEnDeposito,
           esEstadoCambiadoReciente: true,
           esEntregadoReciente: isDelivered ? true : actual.esEntregadoReciente,
         };
@@ -28531,7 +28659,7 @@ export function procesarActualizacionCSV(
           fechaEntregadaCSV && fechaEntregadaCSV !== actual.fechaEntregada
         );
         const cambioMensaje = Boolean(
-          mensajeCSV && !isSameNormalizedText(mensajeCSV, actual.mensaje)
+          mensajeCSV && !actual.mensajeEditadoManualmente && !isSameNormalizedText(mensajeCSV, actual.mensaje)
         );
         const effectiveFechaIngreso = inc.fechaIngreso || actual.fechaIngreso;
         const effectiveCodigo = inc.codigoProducto || actual.codigoProducto;
@@ -28545,6 +28673,11 @@ export function procesarActualizacionCSV(
           (actual.codigoProducto || '') !== effectiveCodigo;
 
         if (cambioFecha || cambioMensaje || cambioMetadata) {
+          const isDelivered = rawNuevoEstado.toLowerCase().includes('entregada');
+          const resolvedMensaje =
+            actual.mensajeEditadoManualmente && actual.mensaje
+              ? actual.mensaje
+              : (cambioMensaje ? (mensajeCSV || actual.mensaje) : actual.mensaje);
           const enrichedLocal: RecepcionTicket = {
             ...actual,
             codigoProducto: effectiveCodigo,
@@ -28555,7 +28688,8 @@ export function procesarActualizacionCSV(
             serial: effectiveSerial,
             tipoComponente: effectiveTipo,
             fechaEntregada: fechaEntregadaCSV || actual.fechaEntregada,
-            mensaje: cambioMensaje ? (mensajeCSV || actual.mensaje) : actual.mensaje,
+            mensaje: resolvedMensaje,
+            recibidoEnDeposito: isDelivered ? false : actual.recibidoEnDeposito,
           };
           baseTickets[existingIndex] = enrichedLocal;
           changedOrNewMap.set(rawId, enrichedLocal);
@@ -28730,17 +28864,35 @@ export function procesarActualizacionCSV(
  */
 export async function sincronizarRecepcionCsvOnline(
   csvText: string | SatiCsvClassification,
-  currentTickets?: RecepcionTicket[]
-): Promise<ResultadoCargaCSV> {
-  let cloudBase = currentTickets && currentTickets.length > 0 ? currentTickets : getStoredTickets();
-
-  if (typeof window !== 'undefined') {
-    cloudBase = await fetchTicketsFromMySQL({ throwOnError: true });
+  currentTickets?: RecepcionTicket[],
+  options?: {
+    precomputedResult?: ResultadoCargaCSV;
+    skipCloudRefetch?: boolean;
+    skipReturnData?: boolean;
   }
+): Promise<ResultadoCargaCSV> {
+  const precomputed = options?.precomputedResult;
+  const precomputedHasMutations = Boolean(
+    precomputed &&
+      ((precomputed.changedOrNewTickets?.length ?? 0) > 0 ||
+        (precomputed.prunedIds?.length ?? 0) > 0)
+  );
 
-  const resCalculo = procesarActualizacionCSV(csvText, cloudBase, {
-    skipBackgroundSync: true,
-  });
+  let resCalculo: ResultadoCargaCSV;
+  if (precomputed && (precomputedHasMutations || options?.skipCloudRefetch)) {
+    resCalculo = precomputed;
+  } else {
+    let cloudBase =
+      currentTickets && currentTickets.length > 0 ? currentTickets : getStoredTickets();
+
+    if (typeof window !== 'undefined' && !options?.skipCloudRefetch) {
+      cloudBase = await fetchTicketsFromMySQL({ throwOnError: true });
+    }
+
+    resCalculo = procesarActualizacionCSV(csvText, cloudBase, {
+      skipBackgroundSync: true,
+    });
+  }
 
   const totalRaw = resCalculo.depurationStats?.totalRawFilas ?? 0;
   if (resCalculo.totalFilasLeidas === 0 && totalRaw === 0) {
@@ -28769,13 +28921,14 @@ export async function sincronizarRecepcionCsvOnline(
       for (let i = 0; i < prunedList.length; i += PRUNE_CHUNK) {
         const chunk = prunedList.slice(i, i + PRUNE_CHUNK);
         const isLastPrune = i + PRUNE_CHUNK >= prunedList.length;
+        const skipPruneData = Boolean(options?.skipReturnData) || hasUpsertsAfterPrune || !isLastPrune;
         const resp = await fetch('/api/db', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             action: 'PRUNE_RECEPCION_BY_IDS',
             ids: chunk,
-            skipReturnData: hasUpsertsAfterPrune || !isLastPrune,
+            skipReturnData: skipPruneData,
           }),
         });
         const json = await resp.json().catch(() => null);
@@ -28784,62 +28937,99 @@ export async function sincronizarRecepcionCsvOnline(
             json?.error || 'No se pudo limpiar registros históricos contaminados en MySQL.'
           );
         }
-        if (!hasUpsertsAfterPrune && isLastPrune && Array.isArray(json.data)) {
+        if (!skipPruneData && Array.isArray(json.data)) {
           finalCloudData = json.data as RecepcionTicket[];
         }
       }
     }
 
     if (ticketsToPersist.length > 0 || cambiosList.length > 0 || nuevasList.length > 0) {
-      // Dividir en lotes compactos de 400 elementos (~250 KB/POST) para evitar cortes de body (>10 MB) en Middleware o proxy HTTP
+      // Unificar tickets, cambios y nuevasOrdenes en una única cola de lotes (sin duplicar POSTs por separado)
       const SYNC_CHUNK_SIZE = 400;
+      const nuevasSet = new Set(nuevasList.map((t) => String(t.idOrden).trim()));
+      const nuevasMap = new Map(nuevasList.map((t) => [String(t.idOrden).trim(), t]));
+      const cambiosMap = new Map(cambiosList.map((c) => [String(c.idOrden).trim(), c]));
+
+      const compactTicket = (t: RecepcionTicket) => {
+        const cleanId = String(t.idOrden).trim();
+        const estLow = (t.estado || '').trim().toLowerCase();
+        const isNew = nuevasSet.has(cleanId);
+        const isChanged = cambiosMap.has(cleanId);
+        const origen: string | undefined = isNew
+          ? 'NUEVO_INGRESO'
+          : isChanged
+            ? (estLow === 'entregada' ? 'RECIEN_ENTREGADO' : 'ESTADO_CAMBIADO')
+            : undefined;
+
+        return {
+          idOrden: t.idOrden,
+          codigoProducto: t.codigoProducto || '',
+          cliente: t.cliente,
+          mensaje: t.mensaje || '',
+          fechaIngreso: t.fechaIngreso || '',
+          fechaEntregada: t.fechaEntregada || undefined,
+          fechaVenta: t.fechaVenta || undefined,
+          estado: t.estado || 'En Asignacion',
+          tipoComponente: t.tipoComponente || 'General',
+          marca: t.marca || '',
+          modelo: t.modelo || '',
+          serial: t.serial || 'S/N',
+          accesorios: t.accesorios || undefined,
+          origen,
+        };
+      };
+
       const postQueue: Array<{
-        tickets: Partial<RecepcionTicket>[];
+        tickets: ReturnType<typeof compactTicket>[];
         cambios: CambioEstadoCSV[];
-        nuevasOrdenes: Partial<RecepcionTicket>[];
+        nuevasOrdenes: ReturnType<typeof compactTicket>[];
       }> = [];
 
-      const compactTicket = (t: RecepcionTicket) => ({
-        idOrden: t.idOrden,
-        codigoProducto: t.codigoProducto || '',
-        cliente: t.cliente,
-        mensaje: t.mensaje || '',
-        fechaIngreso: t.fechaIngreso || '',
-        fechaEntregada: t.fechaEntregada || undefined,
-        fechaVenta: t.fechaVenta || undefined,
-        estado: t.estado || 'En Asignacion',
-        tipoComponente: t.tipoComponente || 'General',
-        marca: t.marca || '',
-        modelo: t.modelo || '',
-        serial: t.serial || 'S/N',
-        accesorios: t.accesorios || undefined,
-      });
+      const queuedCambioIds = new Set<string>();
+      const queuedNuevaIds = new Set<string>();
 
       for (let i = 0; i < ticketsToPersist.length; i += SYNC_CHUNK_SIZE) {
+        const slice = ticketsToPersist.slice(i, i + SYNC_CHUNK_SIZE);
+        const sliceCambios: CambioEstadoCSV[] = [];
+        const sliceNuevas: ReturnType<typeof compactTicket>[] = [];
+
+        for (const t of slice) {
+          const id = String(t.idOrden).trim();
+          const c = cambiosMap.get(id);
+          if (c) {
+            sliceCambios.push(c);
+            queuedCambioIds.add(id);
+          }
+          const n = nuevasMap.get(id);
+          if (n) {
+            sliceNuevas.push(compactTicket(n));
+            queuedNuevaIds.add(id);
+          }
+        }
+
         postQueue.push({
-          tickets: ticketsToPersist.slice(i, i + SYNC_CHUNK_SIZE).map(compactTicket),
-          cambios: [],
-          nuevasOrdenes: [],
+          tickets: slice.map(compactTicket),
+          cambios: sliceCambios,
+          nuevasOrdenes: sliceNuevas,
         });
       }
-      for (let i = 0; i < nuevasList.length; i += SYNC_CHUNK_SIZE) {
-        postQueue.push({
-          tickets: [],
-          cambios: [],
-          nuevasOrdenes: nuevasList.slice(i, i + SYNC_CHUNK_SIZE).map(compactTicket),
-        });
-      }
-      for (let i = 0; i < cambiosList.length; i += SYNC_CHUNK_SIZE) {
-        postQueue.push({
-          tickets: [],
-          cambios: cambiosList.slice(i, i + SYNC_CHUNK_SIZE),
-          nuevasOrdenes: [],
-        });
+
+      const orphanNuevas = nuevasList.filter((t) => !queuedNuevaIds.has(String(t.idOrden).trim()));
+      const orphanCambios = cambiosList.filter((c) => !queuedCambioIds.has(String(c.idOrden).trim()));
+      if (orphanNuevas.length > 0 || orphanCambios.length > 0) {
+        for (let i = 0; i < Math.max(orphanNuevas.length, orphanCambios.length); i += SYNC_CHUNK_SIZE) {
+          postQueue.push({
+            tickets: [],
+            cambios: orphanCambios.slice(i, i + SYNC_CHUNK_SIZE),
+            nuevasOrdenes: orphanNuevas.slice(i, i + SYNC_CHUNK_SIZE).map(compactTicket),
+          });
+        }
       }
 
       for (let i = 0; i < postQueue.length; i++) {
         const isLastChunk = i === postQueue.length - 1;
         const payload = postQueue[i];
+        const skipChunkData = Boolean(options?.skipReturnData) || !isLastChunk;
         const resp = await fetch('/api/db', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -28848,7 +29038,7 @@ export async function sincronizarRecepcionCsvOnline(
             tickets: payload.tickets,
             cambios: payload.cambios,
             nuevasOrdenes: payload.nuevasOrdenes,
-            skipReturnData: !isLastChunk,
+            skipReturnData: skipChunkData,
           }),
         });
 
@@ -28859,7 +29049,7 @@ export async function sincronizarRecepcionCsvOnline(
           );
         }
 
-        if (isLastChunk && Array.isArray(json.data) && json.data.length > 0) {
+        if (!skipChunkData && Array.isArray(json.data) && json.data.length > 0) {
           finalCloudData = json.data as RecepcionTicket[];
         }
       }

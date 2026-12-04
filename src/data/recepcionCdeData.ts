@@ -1171,22 +1171,37 @@ export function procesarActualizacionCdeCSV(
  */
 export async function sincronizarCdeCsvOnline(
   csvText: string | SatiCsvClassification,
-  currentTickets?: RecepcionCdeTicket[]
-): Promise<ResultadoCargaCdeCSV> {
-  let base = currentTickets && currentTickets.length > 0
-    ? currentTickets.filter((t) => {
-        const n = parseInt(t.idOrden, 10);
-        return isNaN(n) || n >= SATI_MIN_ID_CDE;
-      })
-    : getStoredCdeTickets();
-
-  if (typeof window !== "undefined") {
-    base = await fetchCdeTicketsFromMySQL({ throwOnError: true });
+  currentTickets?: RecepcionCdeTicket[],
+  options?: {
+    precomputedResult?: ResultadoCargaCdeCSV;
+    skipCloudRefetch?: boolean;
+    skipReturnData?: boolean;
   }
+): Promise<ResultadoCargaCdeCSV> {
+  const precomputed = options?.precomputedResult;
+  const precomputedHasMutations = Boolean(
+    precomputed && (precomputed.changedOrNewTickets?.length ?? 0) > 0
+  );
 
-  const resCalculo = procesarActualizacionCdeCSV(csvText, base, {
-    skipBackgroundSync: true,
-  });
+  let resCalculo: ResultadoCargaCdeCSV;
+  if (precomputed && (precomputedHasMutations || options?.skipCloudRefetch)) {
+    resCalculo = precomputed;
+  } else {
+    let base = currentTickets && currentTickets.length > 0
+      ? currentTickets.filter((t) => {
+          const n = parseInt(t.idOrden, 10);
+          return isNaN(n) || n >= SATI_MIN_ID_CDE;
+        })
+      : getStoredCdeTickets();
+
+    if (typeof window !== "undefined" && !options?.skipCloudRefetch) {
+      base = await fetchCdeTicketsFromMySQL({ throwOnError: true });
+    }
+
+    resCalculo = procesarActualizacionCdeCSV(csvText, base, {
+      skipBackgroundSync: true,
+    });
+  }
 
   const totalRaw = resCalculo.depurationStats?.totalRawFilas ?? 0;
   if (resCalculo.totalFilasLeidas === 0 && totalRaw === 0) {
@@ -1224,13 +1239,14 @@ export async function sincronizarCdeCsvOnline(
         }));
 
       const isLastChunk = i === totalChunks - 1;
+      const skipChunkData = Boolean(options?.skipReturnData) || !isLastChunk;
       const resp = await fetch("/api/db", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "BULK_UPDATE_CDE_CSV",
           tickets: slice,
-          skipReturnData: !isLastChunk,
+          skipReturnData: skipChunkData,
         }),
       });
 
@@ -1239,7 +1255,7 @@ export async function sincronizarCdeCsvOnline(
         throw new Error(json?.error || "Error al sincronizar con la base de datos MySQL en la nube (Railway).");
       }
 
-      if (isLastChunk && Array.isArray(json.data) && json.data.length > 0) {
+      if (!skipChunkData && Array.isArray(json.data) && json.data.length > 0) {
         finalCloudData = json.data as RecepcionCdeTicket[];
       }
     }
