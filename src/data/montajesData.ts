@@ -2567,15 +2567,123 @@ export function formatearNombreComponenteBasico(raw: string, categoria?: string)
     if (res.length > 10) return `${res}${pcSuffix}`;
   }
 
-  // 10. Limpieza general para otros ítems
-  return `${s
+  // 10. Adaptadores de red / Wi-Fi / Bluetooth y limpieza compacta para categoría OTROS
+  const cleanedOtrosBase = s
+    .replace(/\s*\r?\n\s*/g, " ")
     .replace(/\s*\([^)]*\)/g, "")
+    .replace(/\b(?:DUAL[\s-]*BAND|TRI[\s-]*BAND|REV\.?\s*\d+(?:\.\d+)?)\b/gi, " ")
     .replace(/\s*-\s*(Negro|Blanco|Black|White)$/i, "")
     .replace(/\s*LGA\s*\d+/gi, "")
     .replace(/\s*AM[45]/gi, "")
     .replace(/\s*\d+\s*N[uú]cleos.*/gi, "")
     .replace(/\s+/g, " ")
-    .trim()}${pcSuffix}`;
+    .trim();
+
+  if (
+    /\b(?:ADAP\.?|ADAPTADOR|DONGLE|RECEPTOR)\b/i.test(cleanedOtrosBase) &&
+    /\b(?:WI-?FI|BLUETOOTH|BT\s*\d|PCIE|LAN|ETHERNET|RED)\b/i.test(cleanedOtrosBase)
+  ) {
+    const netBrandRaw =
+      cleanedOtrosBase.match(
+        /\b(MERCUSYS|TP-LINK|ASUS|D-LINK|TENDA|INTEL|UGREEN|BASEUS|ORICO|MSI|GIGABYTE|FENVI|CUDY|LINKSYS|UBIQUITI|XIAOMI|KEEPDATA)\b/i
+      )?.[0] || "";
+    const netBrandMap: Record<string, string> = {
+      MERCUSYS: "Mercusys",
+      "TP-LINK": "TP-Link",
+      ASUS: "ASUS",
+      "D-LINK": "D-Link",
+      TENDA: "Tenda",
+      INTEL: "Intel",
+      UGREEN: "Ugreen",
+      BASEUS: "Baseus",
+      ORICO: "Orico",
+      MSI: "MSI",
+      GIGABYTE: "Gigabyte",
+      FENVI: "Fenvi",
+      CUDY: "Cudy",
+      LINKSYS: "Linksys",
+      UBIQUITI: "Ubiquiti",
+      XIAOMI: "Xiaomi",
+      KEEPDATA: "Keepdata",
+    };
+    const netBrand = netBrandMap[netBrandRaw.toUpperCase()] || netBrandRaw;
+    const busType = /\bPCIE?\b/i.test(cleanedOtrosBase)
+      ? "Adap. PCIe"
+      : /\bUSB\b/i.test(cleanedOtrosBase)
+      ? "Adap. USB"
+      : /\bWI-?FI\b/i.test(cleanedOtrosBase)
+      ? "Adap. Wi-Fi"
+      : "Adap. Red";
+
+    const modelCandidates = (
+      cleanedOtrosBase.match(/\b[A-Z]{1,4}-?[A-Z0-9]*\d[A-Z0-9-]*\b/gi) || []
+    ).filter(
+      (tok) =>
+        !/^(PCIE?|USB\d*|WIFI\d*|WI-?FI|BT\d*|2\.4G|5G|6G|5\.2|5\.3|5\.0|4\.0)$/i.test(tok)
+    );
+    const preferredModel =
+      modelCandidates.find((tok) => !/^(?:AX|AC|BE|N)\d{3,4}$/i.test(tok)) ||
+      modelCandidates[0] ||
+      "";
+
+    const wifiStd = /\bWI-?FI\s*7\b/i.test(cleanedOtrosBase)
+      ? "Wi-Fi 7"
+      : /\bWI-?FI\s*6E\b/i.test(cleanedOtrosBase)
+      ? "Wi-Fi 6E"
+      : /\bWI-?FI\s*6\b/i.test(cleanedOtrosBase)
+      ? "Wi-Fi 6"
+      : /\bWI-?FI\b/i.test(cleanedOtrosBase)
+      ? "Wi-Fi"
+      : /\bBLUETOOTH\b/i.test(cleanedOtrosBase)
+      ? "BT"
+      : "";
+
+    const formattedNet = [netBrand, busType, preferredModel.toUpperCase(), wifiStd]
+      .filter(Boolean)
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (formattedNet.length > 6) {
+      return `${formattedNet}${pcSuffix}`;
+    }
+  }
+
+  let formattedOtros = cleanedOtrosBase;
+  if (formattedOtros && formattedOtros === formattedOtros.toUpperCase()) {
+    formattedOtros = formattedOtros
+      .split(" ")
+      .map((w) => {
+        if (/^TP-LINK$/i.test(w)) return "TP-Link";
+        if (/^D-LINK$/i.test(w)) return "D-Link";
+        if (/^WI-?FI$/i.test(w)) return "Wi-Fi";
+        if (/^PCIE$/i.test(w)) return "PCIe";
+        if (/^(USB|HDMI|DP|VGA|RGB|ARGB|UPS|LAN|BT|LED|LCD|IPS|VA|ASUS|MSI|XPG|NZXT)$/i.test(w)) {
+          return w.toUpperCase();
+        }
+        if (/\d/.test(w) && /[A-Z]/i.test(w)) {
+          return w.toUpperCase();
+        }
+        if (/^[A-ZÁÉÍÓÚÑ]{2,}$/.test(w)) {
+          return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+        }
+        return w;
+      })
+      .join(" ");
+  }
+
+  const MAX_OTROS_LEN = 40;
+  if (formattedOtros.length > MAX_OTROS_LEN) {
+    const words = formattedOtros.split(" ");
+    let compact = "";
+    for (const w of words) {
+      const candidate = compact ? `${compact} ${w}` : w;
+      if (candidate.length > MAX_OTROS_LEN) break;
+      compact = candidate;
+    }
+    formattedOtros = compact || formattedOtros.slice(0, MAX_OTROS_LEN).trim();
+  }
+
+  return `${formattedOtros}${pcSuffix}`;
 }
 
 /**
