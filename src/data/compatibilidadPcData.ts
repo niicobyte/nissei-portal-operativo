@@ -4,6 +4,7 @@ import {
   ComponenteMontaje,
   detectCapacityGb,
   detectRamKitInfo,
+  detectUnambiguousComponentCategory,
   type RamKitInfo,
 } from "./montajesData";
 import catalogoNisseiRaw from "./catalogoNisseiHardware.json";
@@ -656,7 +657,10 @@ export function enriquecerComponente(
     .replace(/&quot;/gi, '"')
     .replace(/&amp;/gi, "&")
     .toUpperCase();
-  const cat = c.categoria as HardwarePresupuestoItem["categoria"];
+  const detectedCat = detectUnambiguousComponentCategory(c.descripcion);
+  const cat = (
+    detectedCat && detectedCat !== "NOTEBOOK" ? detectedCat : c.categoria
+  ) as HardwarePresupuestoItem["categoria"];
 
   let socket: SocketType | undefined;
   let ramType: MemoryType | undefined;

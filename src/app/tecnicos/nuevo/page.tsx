@@ -59,6 +59,7 @@ import {
   isRealSku,
   findSkuByUpc,
   normalizeUpcCode,
+  detectUnambiguousComponentCategory,
   splitRamStickSerials,
   joinRamStickSerials,
   formatFechaMontajeDisplay,
@@ -76,6 +77,16 @@ import {
 
 const EXPANSION_PRIORITY_CATS = new Set(["NOTEBOOK", "RAM", "ALMACENAMIENTO"]);
 const TECNICOS_NUEVO_DRAFT_KEY = "tecnicos_nuevo";
+
+function normalizeDraftComponents(items: ComponenteMontaje[]): ComponenteMontaje[] {
+  return items.map((c) => {
+    const detected = detectUnambiguousComponentCategory(c.descripcion);
+    if (detected && detected !== c.categoria) {
+      return { ...c, categoria: detected };
+    }
+    return c;
+  });
+}
 
 interface AdditionalInvoiceDraftItem {
   nro_reg: string;
@@ -393,7 +404,9 @@ export default function NuevoIngresoMontajePage() {
           setCantidadEquipos(saved.cantidadEquipos);
         }
         if (saved.tipoServicio) setTipoServicio(saved.tipoServicio);
-        if (Array.isArray(saved.components)) setComponents(saved.components);
+        if (Array.isArray(saved.components)) {
+          setComponents(normalizeDraftComponents(saved.components));
+        }
         if (typeof saved.customUpc === "string") setCustomUpc(saved.customUpc);
         if (typeof saved.customSku === "string") setCustomSku(saved.customSku);
         if (typeof saved.customDesc === "string") setCustomDesc(saved.customDesc);
@@ -421,7 +434,7 @@ export default function NuevoIngresoMontajePage() {
             if (pres.canal) setSalesChannel(pres.canal);
             if (pres.tipoServicio) setTipoServicio(pres.tipoServicio);
             if (pres.observaciones) setObservations(pres.observaciones);
-            setComponents(pres.componentes);
+            setComponents(normalizeDraftComponents(pres.componentes));
             sessionStorage.removeItem("nissei_presupuesto_export_v1");
             setRestoredDraftBanner(true);
           }
@@ -576,6 +589,11 @@ export default function NuevoIngresoMontajePage() {
       setSkuMatchNotice(
         `SKU asignado automáticamente: ${found.sku}${found.upc ? ` (UPC ${found.upc})` : ""}`
       );
+    } else {
+      const detected = detectUnambiguousComponentCategory(clean);
+      if (detected && (tipoServicio === "Expansion" || detected !== "NOTEBOOK")) {
+        setCustomCategory(detected);
+      }
     }
   };
 
@@ -610,6 +628,12 @@ export default function NuevoIngresoMontajePage() {
       return false;
     }
 
+    const detectedCat = detectUnambiguousComponentCategory(cleanDesc);
+    const resolvedCategory: ComponenteMontaje["categoria"] =
+      detectedCat && (tipoServicio === "Expansion" || detectedCat !== "NOTEBOOK")
+        ? detectedCat
+        : customCategory;
+
     const finalSerial =
       customRamKit && customRamKit.sticks > 1
         ? joinRamStickSerials(
@@ -623,7 +647,7 @@ export default function NuevoIngresoMontajePage() {
       upc: cleanUpc,
       descripcion: cleanDesc,
       seriales: finalSerial,
-      categoria: customCategory,
+      categoria: resolvedCategory,
     };
 
     setComponents((prev) => [...prev, newComponent]);
@@ -638,7 +662,7 @@ export default function NuevoIngresoMontajePage() {
     if (
       !existing ||
       existing.descripcion.toLowerCase() !== cleanDesc.toLowerCase() ||
-      existing.categoria !== customCategory ||
+      existing.categoria !== resolvedCategory ||
       upcChanged
     ) {
       const finalUpc = cleanUpc || existingUpc;
@@ -646,7 +670,7 @@ export default function NuevoIngresoMontajePage() {
         sku: cleanSku,
         ...(finalUpc ? { upc: finalUpc } : {}),
         descripcion: cleanDesc,
-        categoria: customCategory,
+        categoria: resolvedCategory,
         fuente: "MANUAL",
       };
       setSkuCatalog((prev) => mergeSkuCatalogItems(prev, [newItem]));
@@ -672,6 +696,30 @@ export default function NuevoIngresoMontajePage() {
   // Eliminar componente
   const handleRemoveComponent = (indexToRemove: number) => {
     setComponents((prev) => prev.filter((_, idx) => idx !== indexToRemove));
+  };
+
+  // Corregir manualmente la categoría de una fila cargada
+  const handleUpdateComponentCategory = (
+    indexToUpdate: number,
+    nextCategory: ComponenteMontaje["categoria"]
+  ) => {
+    const targetItem = components[indexToUpdate];
+    setComponents((prev) =>
+      prev.map((c, idx) =>
+        idx === indexToUpdate ? { ...c, categoria: nextCategory } : c
+      )
+    );
+    if (targetItem && isRealSku(targetItem.sku)) {
+      const corrected: SkuCatalogItem = {
+        sku: targetItem.sku,
+        ...(normalizeUpcCode(targetItem.upc) ? { upc: normalizeUpcCode(targetItem.upc) } : {}),
+        descripcion: targetItem.descripcion,
+        categoria: nextCategory,
+        fuente: "MANUAL",
+      };
+      setSkuCatalog((prev) => mergeSkuCatalogItems(prev, [corrected]));
+      void saveSkusToCatalogOnline([corrected]);
+    }
   };
 
   // Confirmar y registrar nuevo vendedor comercial en la lista permanente
@@ -2124,9 +2172,26 @@ export default function NuevoIngresoMontajePage() {
                             )}
                           </td>
                           <td className="py-3 px-3.5 whitespace-nowrap">
-                            <span className="px-2 py-0.5 rounded text-xs font-mono font-bold bg-[#FAF6EE] text-black border border-black shadow-[1px_1px_0px_#000]">
-                              {item.categoria}
-                            </span>
+                            <select
+                              aria-label={`Categoría de ${item.descripcion}`}
+                              value={item.categoria}
+                              onChange={(e) =>
+                                handleUpdateComponentCategory(
+                                  index,
+                                  e.target.value as ComponenteMontaje["categoria"]
+                                )
+                              }
+                              className="px-2 py-0.5 rounded text-xs font-mono font-bold bg-[#FAF6EE] hover:bg-[#FFD23F]/40 text-black border border-black shadow-[1px_1px_0px_#000] cursor-pointer focus:outline-none"
+                            >
+                              {categoriaOptions.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.value}
+                                </option>
+                              ))}
+                              {!categoriaOptions.some((opt) => opt.value === item.categoria) && (
+                                <option value={item.categoria}>{item.categoria}</option>
+                              )}
+                            </select>
                           </td>
                           <td className="py-3 px-3.5 font-bold text-black min-w-[240px] text-sm">
                             <div>{item.descripcion}</div>

@@ -1817,11 +1817,72 @@ export function findSkuByUpc(
   return undefined;
 }
 
+export function detectUnambiguousComponentCategory(
+  descripcion?: string | null
+): ComponenteMontaje["categoria"] | null {
+  const clean = String(descripcion || "")
+    .replace(/&quot;/gi, '"')
+    .replace(/&amp;/gi, "&")
+    .trim()
+    .toUpperCase();
+  if (!clean) return null;
+
+  if (
+    /^NB\s+/i.test(clean) ||
+    /\b(NOTEBOOK|LAPTOP|MACBOOK|VIVOBOOK|THINKPAD|IDEAPAD|ZENBOOK|PROBOOK|ELITEBOOK|LATITUDE|NITRO\s*V|VICTUS|OMEN)\b/i.test(
+      clean
+    )
+  ) {
+    return "NOTEBOOK";
+  }
+  if (/^(GABINETE|CASE|CHASIS|TORRE)\b/i.test(clean)) {
+    return "GABINETE";
+  }
+  if (
+    /^(COOLER|WATER\s*COOLER|LIQUID\s*COOLER|DISIPADOR|REFRIGERACI[OÓ]N|FAN\s+COOLER)\b/i.test(
+      clean
+    ) ||
+    /\b(COOLER\s+P\/?\s*CPU|CPU\s+COOLER|WATERCOOLER|AIO\s+\d{3}MM)\b/i.test(clean)
+  ) {
+    return "REFRIGERACION";
+  }
+  if (/^(MB|MOTHERBOARD|PLACA\s*MADRE|MAINBOARD)\b/i.test(clean)) {
+    return "PLACA_MADRE";
+  }
+  if (/^(CPU|PROCESADOR|MICROPROCESADOR)\b/i.test(clean)) {
+    return "PROCESADOR";
+  }
+  if (/^(VGA|GPU|TARJETA\s*(DE\s*)?VIDEO|PLACA\s*(DE\s*)?VIDEO)\b/i.test(clean)) {
+    return "GPU";
+  }
+  if (
+    /^(MEM|MEMORIA|RAM)\b/i.test(clean) ||
+    (/\b(DDR[345]|SODIMM|UDIMM|DIMM)\b/i.test(clean) &&
+      !/\b(MB|PLACA|MOTHER|CPU|PROCESADOR|VGA|GPU|GDDR|NOTEBOOK|NB|GABINETE|FUENTE|SSD|NVME|HDD|COOLER)\b/i.test(
+        clean
+      ))
+  ) {
+    return "RAM";
+  }
+  if (/^(SSD|HDD|HD\s+|DISCO|NVME|M\.2)\b/i.test(clean)) {
+    return "ALMACENAMIENTO";
+  }
+  if (/^(FUENTE|PSU|POWER\s*SUPPLY)\b/i.test(clean)) {
+    return "FUENTE";
+  }
+
+  return null;
+}
+
 export function normalizeCategoriaSku(
   rawCat: string | undefined,
   descripcion: string,
   fallbackTipo: "Montaje" | "Expansion" = "Montaje"
 ): ComponenteMontaje["categoria"] {
+  const detected = detectUnambiguousComponentCategory(descripcion);
+  if (detected) {
+    return detected;
+  }
   const upper = String(rawCat || "").trim().toUpperCase().replace(/\s+/g, "_");
   if ((VALID_COMPONENT_CATEGORIES as string[]).includes(upper)) {
     return upper as ComponenteMontaje["categoria"];
