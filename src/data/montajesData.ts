@@ -2146,10 +2146,106 @@ export function formatearNombreComponenteBasico(raw: string, categoria?: string)
     return `Cooler de Fábrica (Stock)${pcSuffix}`;
   }
 
+  // 0. Notebook (siempre evaluar antes que CPU para mostrar Marca y Modelo, nunca el procesador)
+  if (
+    categoria === "NOTEBOOK" ||
+    /^NB\s+/i.test(s) ||
+    /^NOTEBOOK\s+/i.test(s)
+  ) {
+    let nbModelRaw = s
+      .replace(/^(?:NB|NOTEBOOK|LAPTOP)\s+/i, "")
+      .replace(/\([^)]*\)/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    const cutMatch = nbModelRaw.match(
+      /\s+(?:INTEL|AMD|CORE\s+ULTRA|CORE\s+I[3579]|I[3579][-\s]+\d{3,5}|ULTRA\s+[579][-\s]+\d{3}|RYZEN\s*(?:R?[3579])?[-\s]+\d{4}|R[3579][-\s]+\d{4}|CELERON|PENTIUM|ATHLON|SNAPDRAGON|\bN\d{3,4}\b|\d+\s*(?:GB|TB)\b|\d+\s*(?:SSD|HDD)|\d+(?:\.\d+)?["″]|RTX\s*\d{4}|GTX\s*\d{3,4}|FHD|QHD|UHD|OLED|W11|WIN11|FREE\s*DOS)\b/i
+    );
+    if (cutMatch && cutMatch.index !== undefined && cutMatch.index > 2) {
+      nbModelRaw = nbModelRaw.slice(0, cutMatch.index).trim();
+    }
+    nbModelRaw = nbModelRaw.replace(/\/\d+(?:GB|TB|SSD).*$/i, "").trim();
+
+    const nbSpecialCase: Record<string, string> = {
+      HP: "HP",
+      ASUS: "ASUS",
+      MSI: "MSI",
+      LG: "LG",
+      ACER: "Acer",
+      LENOVO: "Lenovo",
+      DELL: "Dell",
+      APPLE: "Apple",
+      SAMSUNG: "Samsung",
+      HUAWEI: "Huawei",
+      XIAOMI: "Xiaomi",
+      TOSHIBA: "Toshiba",
+      MICROSOFT: "Microsoft",
+      ALIENWARE: "Alienware",
+      RAZER: "Razer",
+      VAIO: "VAIO",
+      POSITIVO: "Positivo",
+      GIGABYTE: "Gigabyte",
+      VIVOBOOK: "Vivobook",
+      ZENBOOK: "Zenbook",
+      EXPERTBOOK: "ExpertBook",
+      TUF: "TUF",
+      ROG: "ROG",
+      STRIX: "Strix",
+      ZEPHYRUS: "Zephyrus",
+      NITRO: "Nitro",
+      PREDATOR: "Predator",
+      ASPIRE: "Aspire",
+      SWIFT: "Swift",
+      IDEAPAD: "IdeaPad",
+      THINKPAD: "ThinkPad",
+      THINKBOOK: "ThinkBook",
+      LEGION: "Legion",
+      LOQ: "LOQ",
+      YOGA: "Yoga",
+      VICTUS: "Victus",
+      OMEN: "Omen",
+      PAVILION: "Pavilion",
+      ENVY: "Envy",
+      SPECTRE: "Spectre",
+      PROBOOK: "ProBook",
+      ELITEBOOK: "EliteBook",
+      INSPIRON: "Inspiron",
+      LATITUDE: "Latitude",
+      VOSTRO: "Vostro",
+      XPS: "XPS",
+      MACBOOK: "MacBook",
+      AORUS: "AORUS",
+      GAMING: "Gaming",
+    };
+
+    const formattedNb = nbModelRaw
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((word) => {
+        const up = word.toUpperCase();
+        if (nbSpecialCase[up]) return nbSpecialCase[up];
+        if ((/\d/.test(word) && /[A-Z]/i.test(word)) || /^[A-Z]$/i.test(word)) {
+          return up;
+        }
+        if (/^\d+(?:\.\d+)?$/.test(word)) return word;
+        return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+      })
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    if (formattedNb.length >= 3) {
+      return `${formattedNb}${pcSuffix}`;
+    }
+  }
+
   // 1. CPU: AMD Ryzen o Intel Core (soporta tanto formato Web como ERP 'RYZEN R5-5600GE' / 'CPU INTEL I5-12400')
   if (
-    categoria === "PROCESADOR" ||
-    /\b(CPU|PROCESADOR|RYZEN|ATHLON|CORE\s+I[3579]|CORE\s+ULTRA|\bI[3579]-\d{4,5})/i.test(s)
+    categoria !== "NOTEBOOK" &&
+    !/^NB\s+/i.test(s) &&
+    !/^NOTEBOOK\s+/i.test(s) &&
+    (categoria === "PROCESADOR" ||
+      /\b(CPU|PROCESADOR|RYZEN|ATHLON|CORE\s+I[3579]|CORE\s+ULTRA|\bI[3579]-\d{4,5})/i.test(s))
   ) {
     const ryzenErp = s.match(/RYZEN\s+R([3579])[-\s]+(\d{4}[A-Z0-9]*)/i);
     if (ryzenErp) return `AMD Ryzen ${ryzenErp[1]} ${ryzenErp[2].toUpperCase()}${pcSuffix}`;
@@ -2238,7 +2334,7 @@ export function formatearNombreComponenteBasico(raw: string, categoria?: string)
     const marca = marcaMap[marcaRaw.toUpperCase()] || marcaRaw;
     const modeloRaw =
       s.match(
-        /\b(FURY\s+BEAST|FURY\s+RENEGADE|RENEGADE|BEAST|GAMMIX\s+D\d+|SPECTRIX\s+D\d+|LANCER\s+BLADE|LANCER|VENGEANCE\s+LPX|VENGEANCE|TRIDENT\s+Z|FLARE\s+X5|SNIPER\s+X|RIPJAWS|T-FORCE|VULCAN|FIT\s+V|PREMIER|ARMAX|ARES|DRAGONFLY|VIPER|PRO)\b/i
+        /\b(FURY\s+BEAST|FURY\s+IMPACT|FURY\s+RENEGADE|RENEGADE|BEAST|IMPACT|GAMMIX\s+D\d+|SPECTRIX\s+D\d+|LANCER\s+BLADE|LANCER|VENGEANCE\s+LPX|VENGEANCE|TRIDENT\s+Z|FLARE\s+X5|SNIPER\s+X|RIPJAWS|T-FORCE|VULCAN|FIT\s+V|PREMIER|ARMAX|ARES|DRAGONFLY|VIPER|PRO)\b/i
       )?.[0] || "";
     const modelo = modeloRaw
       ? modeloRaw.replace(/\w\S*/g, (w) =>
@@ -2526,48 +2622,7 @@ export function formatearNombreComponenteBasico(raw: string, categoria?: string)
       .trim()}${pcSuffix}`;
   }
 
-  // 9. Notebook (para Expansión / Upgrade)
-  if (categoria === "NOTEBOOK" || /^NB\s+/i.test(s) || /^NOTEBOOK\s+/i.test(s)) {
-    const marcaRaw =
-      s.match(/\b(ASUS|ACER|GIGABYTE|MSI|LENOVO|HP|DELL|APPLE|SAMSUNG)\b/i)?.[0] || "";
-    const marcaMap: Record<string, string> = {
-      ASUS: "ASUS",
-      ACER: "Acer",
-      GIGABYTE: "Gigabyte",
-      MSI: "MSI",
-      LENOVO: "Lenovo",
-      HP: "HP",
-      DELL: "Dell",
-      APPLE: "Apple",
-      SAMSUNG: "Samsung",
-    };
-    const marca = marcaMap[marcaRaw.toUpperCase()] || marcaRaw;
-    const lineaRaw =
-      s.match(
-        /\b(VIVOBOOK|ZENBOOK|TUF|ROG|NITRO\s*V?|PREDATOR|ASPIRE|A16|G5|G6|AORUS|IDEAPAD|LEGION|THINKPAD|VICTUS|OMEN|PAVILION|INSPIRON|LATITUDE|VOSTRO)\b/i
-      )?.[0] || "";
-    const linea = lineaRaw
-      ? lineaRaw.replace(/\w\S*/g, (w) =>
-          /^(TUF|ROG|A16|G5|G6|V)$/i.test(w)
-            ? w.toUpperCase()
-            : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()
-        )
-      : "";
-    const cpuNb =
-      s
-        .match(
-          /\b(I[3579]-\d{3,5}[A-Z]*|RYZEN\s*[3579]\s*\d{4}[A-Z]*|R[3579]-\d{4}[A-Z]*)\b/i
-        )?.[0]
-        ?.toUpperCase() || "";
-    const res = ["Notebook", marca, linea, cpuNb]
-      .filter(Boolean)
-      .join(" ")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (res.length > 10) return `${res}${pcSuffix}`;
-  }
-
-  // 10. Adaptadores de red / Wi-Fi / Bluetooth y limpieza compacta para categoría OTROS
+  // 9. Adaptadores de red / Wi-Fi / Bluetooth y limpieza compacta para categoría OTROS
   const cleanedOtrosBase = s
     .replace(/\s*\r?\n\s*/g, " ")
     .replace(/\s*\([^)]*\)/g, "")
