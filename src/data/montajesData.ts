@@ -2762,6 +2762,66 @@ export function formatFechaMontajeDisplay(
   return `${baseFormatted} · ${extra}`;
 }
 
+function formatIncidenciaComponentLine(inc: IncidenciaComponenteMontaje): string {
+  const tipoLabel =
+    inc.tipo === "CAMBIO_POR_FALLO"
+      ? "CAMBIO POR FALLO"
+      : inc.tipo === "AJUSTE_PARA_FUNCIONAR"
+      ? "AJUSTE TÉCNICO"
+      : "FALLA DETECTADA";
+  const compName = inc.descripcionComponente
+    ? formatearNombreComponenteBasico(inc.descripcionComponente, inc.categoria)
+    : "Componente general";
+  const skuPart = inc.sku ? ` (SKU: ${inc.sku})` : "";
+  const detalleInline = inc.detalle
+    .replace(/\s*\r?\n\s*/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  const reemplazoInline = (inc.reemplazo || "")
+    .replace(/\s*\r?\n\s*/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  const cambioExtra = [
+    reemplazoInline ? `Cambio: ${reemplazoInline}` : "",
+    inc.nuevoSku ? `Nuevo SKU: ${inc.nuevoSku}` : "",
+    inc.nuevoSerial ? `Nuevo S/N: ${inc.nuevoSerial}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return `  ▫️ [${tipoLabel}] ${compName}${skuPart}: ${detalleInline}${
+    cambioExtra ? ` → ${cambioExtra}` : ""
+  }`;
+}
+
+export function formatMontajeIncidenciasWhatsAppMessage(params: {
+  cliente: string;
+  nro_reg: string;
+  vendedor?: string;
+  canal?: string;
+  tecnico?: string;
+  incidenciasComponentes: IncidenciaComponenteMontaje[];
+}): string {
+  const clienteNombre = (params.cliente || "").trim() || "Cliente Sin Asignar";
+  const incidencias = Array.isArray(params.incidenciasComponentes)
+    ? params.incidenciasComponentes.filter((inc) => inc && inc.detalle?.trim())
+    : [];
+  const detalleLines = incidencias.map(formatIncidenciaComponentLine).join("\n");
+
+  return `🔧 *NISSEI TALLER DE MONTAJES · NOVEDAD / AJUSTE TÉCNICO*
+
+📋 *Nro. Registro / Interno:* ${params.nro_reg || "Pendiente"}
+👤 *Cliente:* ${clienteNombre}
+💼 *Vendedor:* ${params.vendedor || "No asignado"}${params.canal ? ` (${params.canal})` : ""}
+👨‍🔧 *Técnico:* ${
+    params.tecnico && params.tecnico !== "Sin Asignar"
+      ? params.tecnico
+      : "Taller de Laboratorio"
+  }
+
+⚠️ *Detalle del Cambio / Ajuste (${incidencias.length}):*
+${detalleLines}`;
+}
+
 export function formatMontajeWhatsAppMessage(params: {
   cliente: string;
   nro_reg: string;
@@ -2838,36 +2898,7 @@ export function formatMontajeWhatsAppMessage(params: {
   const incidenciasBlock =
     incidencias.length > 0
       ? `\n\n🔧 *Incidencias / Cambios en Taller (${incidencias.length}):*\n${incidencias
-          .map((inc) => {
-            const tipoLabel =
-              inc.tipo === "CAMBIO_POR_FALLO"
-                ? "CAMBIO POR FALLO"
-                : inc.tipo === "AJUSTE_PARA_FUNCIONAR"
-                ? "AJUSTE TÉCNICO"
-                : "FALLA DETECTADA";
-            const compName = inc.descripcionComponente
-              ? formatearNombreComponenteBasico(inc.descripcionComponente, inc.categoria)
-              : "Componente general";
-            const skuPart = inc.sku ? ` (SKU: ${inc.sku})` : "";
-            const detalleInline = inc.detalle
-              .replace(/\s*\r?\n\s*/g, " ")
-              .replace(/\s{2,}/g, " ")
-              .trim();
-            const reemplazoInline = (inc.reemplazo || "")
-              .replace(/\s*\r?\n\s*/g, " ")
-              .replace(/\s{2,}/g, " ")
-              .trim();
-            const cambioExtra = [
-              reemplazoInline ? `Cambio: ${reemplazoInline}` : "",
-              inc.nuevoSku ? `Nuevo SKU: ${inc.nuevoSku}` : "",
-              inc.nuevoSerial ? `Nuevo S/N: ${inc.nuevoSerial}` : "",
-            ]
-              .filter(Boolean)
-              .join(" · ");
-            return `  ▫️ [${tipoLabel}] ${compName}${skuPart}: ${detalleInline}${
-              cambioExtra ? ` → ${cambioExtra}` : ""
-            }`;
-          })
+          .map(formatIncidenciaComponentLine)
           .join("\n")}`
       : "";
 

@@ -42,6 +42,7 @@ import {
   getStoredTecnicos,
   MONTAJES_WHATSAPP_GROUP_ID,
   formatMontajeWhatsAppMessage,
+  formatMontajeIncidenciasWhatsAppMessage,
   formatearNombreComponenteBasico,
   OrdenMontajeReal,
   IncidenciaComponenteMontaje,
@@ -310,26 +311,44 @@ export default function TecnicosDashboardPage() {
     toastTimerRef.current = setTimeout(() => setNotification(null), duration);
   };
 
-  // Enviar o reenviar la ficha del montaje al grupo de WhatsApp configurado en el servidor
-  const handleSendOrderToWhatsApp = async (order: OrdenMontajeReal) => {
+  // Enviar ficha completa o novedad compacta (si tiene fallos/cambios/ajustes) al grupo de WhatsApp
+  const handleSendOrderToWhatsApp = async (
+    order: OrdenMontajeReal,
+    specificIncidencia?: IncidenciaComponenteMontaje
+  ) => {
     setIsSendingWhatsApp(true);
     try {
-      const msg = formatMontajeWhatsAppMessage({
-        cliente: order.cliente,
-        nro_reg: order.nro_reg,
-        vendedor: order.vendedor,
-        canal: order.canal,
-        tipo_servicio: order.tipo_servicio,
-        cantidadEquipos: order.cantidadEquipos || 1,
-        tecnico: order.tecnico,
-        prioridad: order.prioridad,
-        fecha_facturacion: order.fecha_facturacion,
-        fecha_montaje: order.fecha_montaje,
-        facturasAdicionales: order.facturasAdicionales,
-        componentes: order.componentes || [],
-        observaciones: getRealObservaciones(order.observaciones) || undefined,
-        incidenciasComponentes: order.incidenciasComponentes,
-      });
+      const incidenciasActivas = specificIncidencia
+        ? [specificIncidencia]
+        : (order.incidenciasComponentes || []).filter(
+            (inc) => inc && inc.detalle?.trim()
+          );
+
+      const isIncidenciaMessage = incidenciasActivas.length > 0;
+      const msg = isIncidenciaMessage
+        ? formatMontajeIncidenciasWhatsAppMessage({
+            cliente: order.cliente,
+            nro_reg: order.nro_reg,
+            vendedor: order.vendedor,
+            canal: order.canal,
+            tecnico: order.tecnico,
+            incidenciasComponentes: incidenciasActivas,
+          })
+        : formatMontajeWhatsAppMessage({
+            cliente: order.cliente,
+            nro_reg: order.nro_reg,
+            vendedor: order.vendedor,
+            canal: order.canal,
+            tipo_servicio: order.tipo_servicio,
+            cantidadEquipos: order.cantidadEquipos || 1,
+            tecnico: order.tecnico,
+            prioridad: order.prioridad,
+            fecha_facturacion: order.fecha_facturacion,
+            fecha_montaje: order.fecha_montaje,
+            facturasAdicionales: order.facturasAdicionales,
+            componentes: order.componentes || [],
+            observaciones: getRealObservaciones(order.observaciones) || undefined,
+          });
 
       const res = await fetch("/api/whatsapp/send", {
         method: "POST",
@@ -343,7 +362,9 @@ export default function TecnicosDashboardPage() {
       const json = await res.json().catch(() => null);
       if (res.ok && json?.success) {
         showToast(
-          `Aviso de la orden #${order.id} enviado al grupo de WhatsApp (${MONTAJES_WHATSAPP_GROUP_ID}).`
+          isIncidenciaMessage
+            ? `Novedad de la orden #${order.id} enviada al grupo de WhatsApp (${MONTAJES_WHATSAPP_GROUP_ID}).`
+            : `Aviso de la orden #${order.id} enviado al grupo de WhatsApp (${MONTAJES_WHATSAPP_GROUP_ID}).`
         );
       } else {
         showToast(
@@ -1690,17 +1711,33 @@ export default function TecnicosDashboardPage() {
                                 {inc.nuevoSerial ? ` · Nuevo S/N: ${inc.nuevoSerial}` : ""}
                               </p>
                             </div>
-                            <button
-                              type="button"
-                              disabled={isSavingIncidencia}
-                              onClick={() =>
-                                void handleEliminarIncidencia(selectedOrderForDetail.id, inc.id)
-                              }
-                              className="text-neutral-500 hover:text-[#E76F51] font-bold text-xs px-1 cursor-pointer shrink-0"
-                              title="Eliminar incidencia"
-                            >
-                              ✕
-                            </button>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                disabled={isSendingWhatsApp}
+                                onClick={() =>
+                                  void handleSendOrderToWhatsApp(
+                                    selectedOrderForDetail,
+                                    inc
+                                  )
+                                }
+                                className="p-1 rounded border border-black bg-[#2A9D8F] hover:bg-[#238276] disabled:opacity-45 text-white cursor-pointer transition-colors"
+                                title="Enviar solo esta novedad a WhatsApp"
+                              >
+                                <Send className="w-3 h-3 text-white" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isSavingIncidencia}
+                                onClick={() =>
+                                  void handleEliminarIncidencia(selectedOrderForDetail.id, inc.id)
+                                }
+                                className="text-neutral-500 hover:text-[#E76F51] font-bold text-xs px-1 cursor-pointer shrink-0"
+                                title="Eliminar incidencia"
+                              >
+                                ✕
+                              </button>
+                            </div>
                           </div>
                         );
                       })}
@@ -1726,7 +1763,13 @@ export default function TecnicosDashboardPage() {
                     title={`Enviar resumen al grupo ${MONTAJES_WHATSAPP_GROUP_ID}`}
                   >
                     <Send className="w-3.5 h-3.5 text-white" />
-                    <span>{isSendingWhatsApp ? "Enviando..." : "Enviar a WhatsApp"}</span>
+                    <span>
+                      {isSendingWhatsApp
+                        ? "Enviando..."
+                        : (selectedOrderForDetail.incidenciasComponentes?.length || 0) > 0
+                        ? "Enviar Novedad a WhatsApp"
+                        : "Enviar a WhatsApp"}
+                    </span>
                   </button>
 
                   <button
