@@ -1329,7 +1329,7 @@ export default function TecnicosDashboardPage() {
                 </div>
                 <div>
                   <span className="text-neutral-700 block font-mono text-[10px] uppercase font-bold">Vendedor:</span>
-                  <span className="text-black font-bold truncate block">{selectedOrderForDetail.vendedor}</span>
+                  <span className="text-black font-bold break-words block">{selectedOrderForDetail.vendedor}</span>
                 </div>
                 <div>
                   <span className="text-neutral-700 block font-mono text-[10px] uppercase font-bold">Canal:</span>
@@ -1407,12 +1407,20 @@ export default function TecnicosDashboardPage() {
                     Componentes de Hardware ({selectedOrderForDetail.componentes.length} ítems):
                   </span>
                 </div>
-                <div className="max-h-48 overflow-y-auto divide-y divide-black/10 border-2 border-black rounded-lg p-2.5 bg-[#FAF6EE] shadow-[2px_2px_0px_#000] space-y-1">
+                <div className="max-h-64 overflow-y-auto divide-y divide-black/10 border-2 border-black rounded-lg p-2.5 bg-[#FAF6EE] shadow-[2px_2px_0px_#000] space-y-1.5">
                   {selectedOrderForDetail.componentes.map((c, i) => {
                     const ramKit =
                       c.categoria === "RAM"
                         ? detectRamKitInfo(c.descripcion)
                         : null;
+                    const nombreBasico = formatearNombreComponenteBasico(
+                      c.descripcion,
+                      c.categoria
+                    );
+                    const fullDesc = formatInlineText(c.descripcion);
+                    const showFullDesc =
+                      Boolean(fullDesc) &&
+                      fullDesc.toLowerCase() !== nombreBasico.trim().toLowerCase();
                     const formattedSeriales = c.seriales
                       ? c.seriales.includes("|")
                         ? c.seriales
@@ -1422,21 +1430,28 @@ export default function TecnicosDashboardPage() {
                         : c.seriales
                       : "";
                     return (
-                      <div key={i} className="text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-1 pt-1.5">
-                        <div className="truncate pr-2">
-                          <span className="inline-block text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-[#FFD23F] text-black border border-black mr-1.5 shadow-[1px_1px_0px_#000]">
-                            {c.categoria}
-                          </span>
-                          {ramKit && ramKit.isKit && (
-                            <span className="inline-block text-[10px] font-mono font-black px-1.5 py-0.2 rounded bg-white text-black border border-black mr-1.5 shadow-[1px_1px_0px_#000]">
-                              {ramKit.label} · {ramKit.sticks} Sticks
+                      <div key={i} className="text-xs flex flex-col sm:flex-row sm:items-start justify-between gap-1.5 pt-2 first:pt-0.5">
+                        <div className="min-w-0 flex-1 pr-2 space-y-0.5">
+                          <div className="break-words whitespace-normal leading-snug">
+                            <span className="inline-block text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-[#FFD23F] text-black border border-black mr-1.5 shadow-[1px_1px_0px_#000]">
+                              {c.categoria}
                             </span>
+                            {ramKit && ramKit.isKit && (
+                              <span className="inline-block text-[10px] font-mono font-black px-1.5 py-0.2 rounded bg-white text-black border border-black mr-1.5 shadow-[1px_1px_0px_#000]">
+                                {ramKit.label} · {ramKit.sticks} Sticks
+                              </span>
+                            )}
+                            <span className="font-bold text-black">
+                              {nombreBasico}
+                            </span>
+                          </div>
+                          {showFullDesc && (
+                            <p className="text-[11px] font-mono text-neutral-700 break-words whitespace-normal leading-snug">
+                              {fullDesc}
+                            </p>
                           )}
-                          <span className="font-bold text-black" title={c.descripcion}>
-                            {formatearNombreComponenteBasico(c.descripcion, c.categoria)}
-                          </span>
                         </div>
-                        <div className="font-mono text-[11px] text-neutral-700 shrink-0 font-semibold">
+                        <div className="font-mono text-[11px] text-neutral-700 shrink-0 font-semibold break-all sm:text-right">
                           SKU: {c.sku} {formattedSeriales ? `· S/N: ${formattedSeriales}` : ""}
                         </div>
                       </div>
