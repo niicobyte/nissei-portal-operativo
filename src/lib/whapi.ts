@@ -6,10 +6,17 @@
 
 export type WhapiChannel = "MONTAJES" | "RECEPCION" | "TALLER";
 
+export interface WhapiMediaAttachment {
+  kind: "image" | "video";
+  dataUrl: string;
+  fileName?: string;
+}
+
 export interface WhapiSendOptions {
   to?: string; // Número de teléfono (ej. 595973123456) o ID de grupo (@g.us)
   channel?: WhapiChannel; // Canal específico preconfigurado
   body: string; // Contenido del mensaje de texto
+  media?: WhapiMediaAttachment[]; // Fotos o videos opcionales (Data URL base64)
 }
 
 export interface WhapiResponse {
@@ -28,6 +35,7 @@ export async function sendWhapiMessage({
   to,
   channel,
   body,
+  media,
 }: WhapiSendOptions): Promise<WhapiResponse> {
   const token = (process.env.WHAPI_API_TOKEN || process.env.WHAPI_TOKEN || "").trim();
   const baseUrl = (process.env.WHAPI_API_URL || "https://gate.whapi.cloud")
@@ -76,20 +84,32 @@ export async function sendWhapiMessage({
     }
   }
 
-  try {
-    const response = await fetch(`${baseUrl}/messages/text`, {
+  const parseWhapiError = (status: number, data: Record<string, unknown>): string => {
+    const nestedError =
+      typeof data.error === "object" && data.error !== null
+        ? (data.error as { message?: string }).message
+        : typeof data.error === "string"
+          ? data.error
+          : undefined;
+    const detail =
+      nestedError ||
+      (typeof data.message === "string" ? data.message : undefined) ||
+      "";
+    return detail
+      ? `WhaApi rechazó el envío (HTTP ${status}): ${detail}`
+      : `No se pudo entregar el mensaje por WhatsApp (código ${status}).`;
+  };
+
+  const postWhapiJson = async (endpoint: string, payload: Record<string, unknown>) => {
+    const response = await fetch(`${baseUrl}${endpoint}`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
         Accept: "application/json",
       },
-      body: JSON.stringify({
-        to: cleanDestination,
-        body: body.slice(0, 4000),
-      }),
+      body: JSON.stringify(payload),
     });
-
     const rawText = await response.text();
     let data: Record<string, unknown> = {};
     try {
@@ -97,35 +117,110 @@ export async function sendWhapiMessage({
     } catch {
       data = {};
     }
+    return { response, data };
+  };
 
-    if (!response.ok) {
-      const nestedError =
-        typeof data.error === "object" && data.error !== null
-          ? (data.error as { message?: string }).message
-          : typeof data.error === "string"
-            ? data.error
-            : undefined;
-      const detail =
-        nestedError ||
-        (typeof data.message === "string" ? data.message : undefined) ||
-        "";
-      console.error("[WHAPI] Error en respuesta del proveedor:", response.status, detail);
+  try {
+    const cleanBody = body.slice(0, 4000);
+    const validMedia = Array.isArray(media)
+      ? media.filter(
+          (m) =>
+            m &&
+            typeof m.dataUrl === "string" &&
+            (m.dataUrl.startsWith("data:image/") ||
+              m.dataUrl.startsWith("data:video/"))
+        )
+      : [];
+
+    if (validMedia.length === 0) {
+      const { response, data } = await postWhapiJson("/messages/text", {
+        to: cleanDestination,
+        body: cleanBody,
+      });
+
+      if (!response.ok) {
+        const errMsg = parseWhapiError(response.status, data);
+        console.error("[WHAPI] Error en respuesta del proveedor:", errMsg);
+        return { sent: false, error: errMsg };
+      }
+
+      const msgObj =
+        typeof data.message === "object" && data.message !== null
+          ? (data.message as { id?: string })
+          : undefined;
+
       return {
-        sent: false,
-        error: detail
-          ? `WhaApi rechazó el envío (HTTP ${response.status}): ${detail}`
-          : `No se pudo entregar el mensaje por WhatsApp (código ${response.status}).`,
+        sent: true,
+        message: { id: msgObj?.id || "sent" },
       };
     }
 
-    const msgObj =
-      typeof data.message === "object" && data.message !== null
-        ? (data.message as { id?: string })
-        : undefined;
+    // WhatsApp caption admite ~1024 caracteres; si el texto supera 1000 caracteres, enviar primero texto y luego adjuntos
+    const captionInline = cleanBody.length <= 1000;
+    let firstMessageId = "sent";
+
+    if (!captionInline) {
+      const textRes = await postWhapiJson("/messages/text", {
+        to: cleanDestination,
+        body: cleanBody,
+      });
+      if (!textRes.response.ok) {
+        const errMsg = parseWhapiError(textRes.response.status, textRes.data);
+        console.error("[WHAPI] Error enviando texto previo a multimedia:", errMsg);
+        return { sent: false, error: errMsg };
+      }
+    }
+
+    for (let idx = 0; idx < validMedia.length; idx++) {
+      const att = validMedia[idx];
+      const caption = captionInline && idx === 0 ? cleanBody : undefined;
+      if (att.kind === "image") {
+        const { response, data } = await postWhapiJson("/messages/image", {
+          to: cleanDestination,
+          media: att.dataUrl,
+          ...(caption ? { caption } : {}),
+        });
+        if (!response.ok) {
+          const errMsg = parseWhapiError(response.status, data);
+          console.error("[WHAPI] Error enviando imagen:", errMsg);
+          return { sent: false, error: errMsg };
+        }
+        const msgObj =
+          typeof data.message === "object" && data.message !== null
+            ? (data.message as { id?: string })
+            : undefined;
+        if (idx === 0 && msgObj?.id) firstMessageId = msgObj.id;
+      } else {
+        let videoRes = await postWhapiJson("/messages/video", {
+          to: cleanDestination,
+          media: att.dataUrl,
+          ...(caption ? { caption } : {}),
+        });
+        if (!videoRes.response.ok) {
+          // Respaldo por si el formato (.mov, etc.) requiere envío como documento de video
+          videoRes = await postWhapiJson("/messages/document", {
+            to: cleanDestination,
+            media: att.dataUrl,
+            filename: att.fileName || "evidencia-taller.mp4",
+            ...(caption ? { caption } : {}),
+          });
+        }
+        if (!videoRes.response.ok) {
+          const errMsg = parseWhapiError(videoRes.response.status, videoRes.data);
+          console.error("[WHAPI] Error enviando video:", errMsg);
+          return { sent: false, error: errMsg };
+        }
+        const msgObj =
+          typeof videoRes.data.message === "object" && videoRes.data.message !== null
+            ? (videoRes.data.message as { id?: string })
+            : undefined;
+        if (idx === 0 && msgObj?.id) firstMessageId = msgObj.id;
+      }
+    }
 
     return {
       sent: true,
-      message: { id: msgObj?.id || "sent" },
+      message: { id: firstMessageId },
     };
   } catch (err) {
     console.error("[WHAPI] Error de red al enviar mensaje:", err);

@@ -29,6 +29,10 @@ import {
   SlidersHorizontal,
   Info,
   Wrench,
+  Image as ImageIcon,
+  Film,
+  Paperclip,
+  Play,
 } from "lucide-react";
 import {
   getStoredMontajes,
@@ -37,6 +41,10 @@ import {
   updateMontajeTecnico,
   updateMontajeEstado,
   updateMontajeIncidenciasAsync,
+  uploadIncidenciaMediaAsync,
+  fetchIncidenciaMediaDataUrl,
+  deleteIncidenciaMediaAsync,
+  cacheIncidenciaMediaDataUrl,
   resetMontajes,
   LISTA_TECNICOS_MONTAJE,
   getStoredTecnicos,
@@ -46,6 +54,7 @@ import {
   formatearNombreComponenteBasico,
   OrdenMontajeReal,
   IncidenciaComponenteMontaje,
+  IncidenciaMediaAttachment,
   TipoIncidenciaComponente,
   ComponenteMontaje,
 } from "@/data/montajesData";
@@ -103,6 +112,140 @@ function getRealObservaciones(observaciones?: string | null): string | null {
   return clean;
 }
 
+const MAX_INCIDENCIA_MEDIA_FILES = 4;
+const MAX_INCIDENCIA_VIDEO_BYTES = 15 * 1024 * 1024;
+
+interface PendingIncidenciaMedia extends IncidenciaMediaAttachment {
+  dataUrl: string;
+}
+
+function formatBytesShort(bytes: number): string {
+  if (!bytes || bytes <= 0) return "0 KB";
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function makeMediaId(): string {
+  return `MED-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+async function processImageFile(file: File): Promise<PendingIncidenciaMedia> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("No se pudo leer la imagen seleccionada."));
+      el.src = objectUrl;
+    });
+
+    const renderResized = (maxSide: number, quality: number): string => {
+      const ratio = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+      const w = Math.max(1, Math.round((img.width || 1) * ratio));
+      const h = Math.max(1, Math.round((img.height || 1) * ratio));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Canvas no disponible");
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      return canvas.toDataURL("image/jpeg", quality);
+    };
+
+    const dataUrl = renderResized(1600, 0.82);
+    const thumbDataUrl = renderResized(160, 0.68);
+    const approxBytes = Math.round((dataUrl.length * 3) / 4);
+
+    return {
+      mediaId: makeMediaId(),
+      kind: "image",
+      mimeType: "image/jpeg",
+      fileName: file.name || "evidencia.jpg",
+      sizeBytes: approxBytes,
+      thumbDataUrl,
+      dataUrl,
+    };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+async function processVideoFile(file: File): Promise<PendingIncidenciaMedia> {
+  if (file.size > MAX_INCIDENCIA_VIDEO_BYTES) {
+    throw new Error(
+      `El video "${file.name}" pesa ${formatBytesShort(file.size)} y supera el máximo de 15 MB.`
+    );
+  }
+
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("No se pudo leer el archivo de video."));
+    reader.readAsDataURL(file);
+  });
+
+  if (!dataUrl.startsWith("data:video/")) {
+    throw new Error("El archivo no es un video válido (use MP4, WebM o MOV).");
+  }
+
+  let thumbDataUrl: string | undefined;
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    thumbDataUrl = await new Promise<string | undefined>((resolve) => {
+      const video = document.createElement("video");
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = "metadata";
+      const timer = setTimeout(() => resolve(undefined), 1500);
+
+      const cleanup = (val?: string) => {
+        clearTimeout(timer);
+        video.removeAttribute("src");
+        video.load();
+        resolve(val);
+      };
+
+      video.onloadeddata = () => {
+        try {
+          if (video.videoWidth > 0 && video.videoHeight > 0) {
+            const ratio = Math.min(1, 160 / Math.max(video.videoWidth, video.videoHeight));
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.max(1, Math.round(video.videoWidth * ratio));
+            canvas.height = Math.max(1, Math.round(video.videoHeight * ratio));
+            const ctx = canvas.getContext("2d");
+            if (ctx) {
+              ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+              cleanup(canvas.toDataURL("image/jpeg", 0.65));
+              return;
+            }
+          }
+        } catch {
+          // Fallback sin miniatura si el códec no permite extraer frame
+        }
+        cleanup(undefined);
+      };
+      video.onerror = () => cleanup(undefined);
+      video.src = objectUrl;
+    });
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+
+  return {
+    mediaId: makeMediaId(),
+    kind: "video",
+    mimeType: file.type || "video/mp4",
+    fileName: file.name || "evidencia.mp4",
+    sizeBytes: file.size,
+    ...(thumbDataUrl ? { thumbDataUrl } : {}),
+    dataUrl,
+  };
+}
+
 export default function TecnicosDashboardPage() {
   const [montajes, setMontajes] = useState<OrdenMontajeReal[]>([]);
   const [selectedOrderForDetail, setSelectedOrderForDetail] = useState<OrdenMontajeReal | null>(null);
@@ -121,8 +264,16 @@ export default function TecnicosDashboardPage() {
   const [incActualizarPieza, setIncActualizarPieza] = useState(false);
   const [incNuevoSku, setIncNuevoSku] = useState("");
   const [incNuevoSerial, setIncNuevoSerial] = useState("");
+  const [incPendingMedia, setIncPendingMedia] = useState<PendingIncidenciaMedia[]>([]);
+  const [isProcessingMedia, setIsProcessingMedia] = useState(false);
+  const [mediaViewerState, setMediaViewerState] = useState<{
+    attachment: IncidenciaMediaAttachment;
+    dataUrl: string | null;
+    loading: boolean;
+  } | null>(null);
   const [isSavingIncidencia, setIsSavingIncidencia] = useState(false);
   const prevDetailIdRef = useRef<string | null>(null);
+  const mediaInputRef = useRef<HTMLInputElement | null>(null);
 
   // Filtros interactivos
   const [searchTerm, setSearchTerm] = useState("");
@@ -272,6 +423,7 @@ export default function TecnicosDashboardPage() {
         setIncActualizarPieza(false);
         setIncNuevoSku("");
         setIncNuevoSerial("");
+        setIncPendingMedia([]);
       }
     }
   }, [selectedOrderForDetail]);
@@ -325,6 +477,15 @@ export default function TecnicosDashboardPage() {
           );
 
       const isIncidenciaMessage = incidenciasActivas.length > 0;
+      const mediaIds = isIncidenciaMessage
+        ? Array.from(
+            new Set(
+              incidenciasActivas.flatMap((inc) =>
+                (inc.media || []).map((m) => m.mediaId).filter(Boolean)
+              )
+            )
+          ).slice(0, 4)
+        : [];
       const msg = isIncidenciaMessage
         ? formatMontajeIncidenciasWhatsAppMessage({
             cliente: order.cliente,
@@ -357,6 +518,7 @@ export default function TecnicosDashboardPage() {
           channel: "MONTAJES",
           to: MONTAJES_WHATSAPP_GROUP_ID,
           body: msg,
+          ...(mediaIds.length > 0 ? { mediaIds } : {}),
         }),
       });
       const json = await res.json().catch(() => null);
@@ -433,6 +595,54 @@ export default function TecnicosDashboardPage() {
     showToast(`Orden ${id} asignada a ${tecnico}`);
   };
 
+  const handleAttachMediaFiles = async (fileList: FileList | File[]) => {
+    const incoming = Array.from(fileList || []);
+    if (incoming.length === 0) return;
+
+    const remaining = MAX_INCIDENCIA_MEDIA_FILES - incPendingMedia.length;
+    if (remaining <= 0) {
+      showToast(`Máximo ${MAX_INCIDENCIA_MEDIA_FILES} fotos o videos por incidencia.`);
+      return;
+    }
+
+    setIsProcessingMedia(true);
+    try {
+      const processed: PendingIncidenciaMedia[] = [];
+      for (const file of incoming.slice(0, remaining)) {
+        try {
+          if (file.type.startsWith("image/")) {
+            const item = await processImageFile(file);
+            cacheIncidenciaMediaDataUrl(item.mediaId, item.dataUrl);
+            processed.push(item);
+          } else if (file.type.startsWith("video/")) {
+            const item = await processVideoFile(file);
+            cacheIncidenciaMediaDataUrl(item.mediaId, item.dataUrl);
+            processed.push(item);
+          } else {
+            showToast(`Formato no soportado (${file.name}). Solo imágenes o videos MP4/WebM/MOV.`);
+          }
+        } catch (err) {
+          showToast(
+            err instanceof Error ? err.message : `No se pudo procesar ${file.name}.`
+          );
+        }
+      }
+      if (processed.length > 0) {
+        setIncPendingMedia((prev) =>
+          [...prev, ...processed].slice(0, MAX_INCIDENCIA_MEDIA_FILES)
+        );
+      }
+    } finally {
+      setIsProcessingMedia(false);
+    }
+  };
+
+  const handleOpenMediaViewer = async (attachment: IncidenciaMediaAttachment) => {
+    setMediaViewerState({ attachment, dataUrl: null, loading: true });
+    const dataUrl = await fetchIncidenciaMediaDataUrl(attachment.mediaId);
+    setMediaViewerState({ attachment, dataUrl, loading: false });
+  };
+
   const handleRegistrarIncidencia = async () => {
     if (!selectedOrderForDetail) return;
     const detalleInline = formatInlineText(incDetalle);
@@ -473,32 +683,59 @@ export default function TecnicosDashboardPage() {
       hour12: false,
     })}`;
 
-    const nuevaIncidencia: IncidenciaComponenteMontaje = {
-      id: `INC-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      sku: comp?.sku || "",
-      categoria: comp?.categoria || "OTROS",
-      descripcionComponente: comp?.descripcion || "Componente general del equipo",
-      tipo: incTipo,
-      detalle: detalleInline,
-      ...(incTipo === "CAMBIO_POR_FALLO" && formatInlineText(incReemplazo)
-        ? { reemplazo: formatInlineText(incReemplazo) }
-        : {}),
-      ...(incTipo === "CAMBIO_POR_FALLO" && nuevoSkuClean ? { nuevoSku: nuevoSkuClean } : {}),
-      ...(incTipo === "CAMBIO_POR_FALLO" && nuevoSerialClean ? { nuevoSerial: nuevoSerialClean } : {}),
-      fecha: fechaStr,
-      tecnico:
-        selectedOrderForDetail.tecnico && selectedOrderForDetail.tecnico !== "Sin Asignar"
-          ? selectedOrderForDetail.tecnico
-          : undefined,
-    };
-
-    const nextIncidencias = [
-      ...(selectedOrderForDetail.incidenciasComponentes || []),
-      nuevaIncidencia,
-    ];
-
     setIsSavingIncidencia(true);
     try {
+      let mediaMeta: IncidenciaMediaAttachment[] | undefined;
+      if (incPendingMedia.length > 0) {
+        const uploadedMeta: IncidenciaMediaAttachment[] = [];
+        for (const item of incPendingMedia) {
+          const ok = await uploadIncidenciaMediaAsync({
+            ...item,
+            orderId: selectedOrderForDetail.id,
+          });
+          if (!ok) {
+            showToast(
+              `No se pudo guardar "${item.fileName}" en MySQL. Verifique la conexión e intente nuevamente.`
+            );
+            return;
+          }
+          uploadedMeta.push({
+            mediaId: item.mediaId,
+            kind: item.kind,
+            mimeType: item.mimeType,
+            fileName: item.fileName,
+            sizeBytes: item.sizeBytes,
+            ...(item.thumbDataUrl ? { thumbDataUrl: item.thumbDataUrl } : {}),
+          });
+        }
+        mediaMeta = uploadedMeta;
+      }
+
+      const nuevaIncidencia: IncidenciaComponenteMontaje = {
+        id: `INC-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        sku: comp?.sku || "",
+        categoria: comp?.categoria || "OTROS",
+        descripcionComponente: comp?.descripcion || "Componente general del equipo",
+        tipo: incTipo,
+        detalle: detalleInline,
+        ...(incTipo === "CAMBIO_POR_FALLO" && formatInlineText(incReemplazo)
+          ? { reemplazo: formatInlineText(incReemplazo) }
+          : {}),
+        ...(incTipo === "CAMBIO_POR_FALLO" && nuevoSkuClean ? { nuevoSku: nuevoSkuClean } : {}),
+        ...(incTipo === "CAMBIO_POR_FALLO" && nuevoSerialClean ? { nuevoSerial: nuevoSerialClean } : {}),
+        ...(mediaMeta && mediaMeta.length > 0 ? { media: mediaMeta } : {}),
+        fecha: fechaStr,
+        tecnico:
+          selectedOrderForDetail.tecnico && selectedOrderForDetail.tecnico !== "Sin Asignar"
+            ? selectedOrderForDetail.tecnico
+            : undefined,
+      };
+
+      const nextIncidencias = [
+        ...(selectedOrderForDetail.incidenciasComponentes || []),
+        nuevaIncidencia,
+      ];
+
       const updated = await updateMontajeIncidenciasAsync(
         selectedOrderForDetail.id,
         nextIncidencias,
@@ -512,6 +749,7 @@ export default function TecnicosDashboardPage() {
       setIncActualizarPieza(false);
       setIncNuevoSku("");
       setIncNuevoSerial("");
+      setIncPendingMedia([]);
       showToast("Incidencia técnica guardada en la orden.");
     } finally {
       setIsSavingIncidencia(false);
@@ -521,6 +759,12 @@ export default function TecnicosDashboardPage() {
   const handleEliminarIncidencia = async (orderId: string, incId: string) => {
     const target = montajes.find((m) => m.id === orderId) || selectedOrderForDetail;
     if (!target) return;
+    const removedItem = (target.incidenciasComponentes || []).find(
+      (item) => item.id === incId
+    );
+    const mediaIdsToDelete = (removedItem?.media || [])
+      .map((m) => m.mediaId)
+      .filter(Boolean);
     const nextIncidencias = (target.incidenciasComponentes || []).filter(
       (item) => item.id !== incId
     );
@@ -530,6 +774,9 @@ export default function TecnicosDashboardPage() {
       setMontajes(updated);
       const syncedOrd = updated.find((m) => m.id === orderId);
       if (syncedOrd) setSelectedOrderForDetail(syncedOrd);
+      if (mediaIdsToDelete.length > 0) {
+        void deleteIncidenciaMediaAsync(mediaIdsToDelete);
+      }
       showToast("Incidencia eliminada de la orden.");
     } finally {
       setIsSavingIncidencia(false);
@@ -1581,6 +1828,17 @@ export default function TecnicosDashboardPage() {
                       type="text"
                       value={incDetalle}
                       onChange={(e) => setIncDetalle(e.target.value.replace(/\r?\n/g, " "))}
+                      onPaste={(e) => {
+                        const items = Array.from(e.clipboardData?.items || []);
+                        const pastedFiles = items
+                          .filter((it) => it.kind === "file" && it.type.startsWith("image/"))
+                          .map((it) => it.getAsFile())
+                          .filter((f): f is File => Boolean(f));
+                        if (pastedFiles.length > 0) {
+                          e.preventDefault();
+                          void handleAttachMediaFiles(pastedFiles);
+                        }
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
                           e.preventDefault();
@@ -1596,6 +1854,91 @@ export default function TecnicosDashboardPage() {
                       }
                       className="w-full px-2.5 py-1.5 text-xs bg-[#FFFDF9] border-2 border-black rounded-md font-medium text-black placeholder:text-neutral-400 focus:outline-none focus:bg-white"
                     />
+                  </div>
+
+                  {/* Carga de Evidencia Multimedia (Fotos / Videos) */}
+                  <div className="space-y-2 pt-1 border-t border-black/15">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <input
+                          ref={mediaInputRef}
+                          type="file"
+                          accept="image/*,video/mp4,video/webm,video/quicktime"
+                          multiple
+                          className="hidden"
+                          onChange={(e) => {
+                            if (e.target.files && e.target.files.length > 0) {
+                              void handleAttachMediaFiles(e.target.files);
+                              e.target.value = "";
+                            }
+                          }}
+                        />
+                        <button
+                          type="button"
+                          disabled={
+                            isProcessingMedia ||
+                            incPendingMedia.length >= MAX_INCIDENCIA_MEDIA_FILES
+                          }
+                          onClick={() => mediaInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border-2 border-black bg-[#FAF6EE] hover:bg-[#FFD23F]/40 disabled:opacity-45 text-black text-[11px] font-heading font-extrabold cursor-pointer shadow-[1px_1px_0px_#000] transition-colors"
+                        >
+                          <Paperclip className="w-3.5 h-3.5" />
+                          <span>
+                            {isProcessingMedia
+                              ? "Procesando..."
+                              : "Adjuntar Foto / Video"}
+                          </span>
+                        </button>
+                        <span className="text-[10px] font-mono text-neutral-600">
+                          Máx. {MAX_INCIDENCIA_MEDIA_FILES} archivos · Video ≤ 15 MB · Podés pegar captura con Ctrl+V
+                        </span>
+                      </div>
+                    </div>
+
+                    {incPendingMedia.length > 0 && (
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {incPendingMedia.map((att) => (
+                          <div
+                            key={att.mediaId}
+                            className="relative group w-16 h-16 rounded-md border-2 border-black bg-neutral-900 overflow-hidden shadow-[1px_1px_0px_#000]"
+                            title={`${att.fileName} (${formatBytesShort(att.sizeBytes)})`}
+                          >
+                            {att.thumbDataUrl ? (
+                              <img
+                                src={att.thumbDataUrl}
+                                alt={att.fileName}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <div className="w-full h-full flex flex-col items-center justify-center text-white p-1">
+                                <Film className="w-5 h-5" />
+                                <span className="text-[8px] font-mono font-bold mt-0.5 truncate max-w-full">
+                                  VIDEO
+                                </span>
+                              </div>
+                            )}
+                            {att.kind === "video" && (
+                              <span className="absolute bottom-0.5 left-0.5 px-1 py-0.2 rounded bg-black/85 text-[#FFD23F] text-[8px] font-mono font-extrabold inline-flex items-center gap-0.5">
+                                <Play className="w-2 h-2 fill-current" />
+                                {formatBytesShort(att.sizeBytes)}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setIncPendingMedia((prev) =>
+                                  prev.filter((p) => p.mediaId !== att.mediaId)
+                                )
+                              }
+                              className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/85 text-white hover:bg-[#E76F51] text-[10px] font-bold flex items-center justify-center cursor-pointer"
+                              title="Quitar archivo"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   {incTipo === "CAMBIO_POR_FALLO" && (
@@ -1710,6 +2053,40 @@ export default function TecnicosDashboardPage() {
                                 {inc.nuevoSku ? ` · Nuevo SKU: ${inc.nuevoSku}` : ""}
                                 {inc.nuevoSerial ? ` · Nuevo S/N: ${inc.nuevoSerial}` : ""}
                               </p>
+                              {inc.media && inc.media.length > 0 && (
+                                <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                                  {inc.media.map((att) => (
+                                    <button
+                                      key={att.mediaId}
+                                      type="button"
+                                      onClick={() => void handleOpenMediaViewer(att)}
+                                      className="relative w-12 h-12 rounded border border-black bg-neutral-900 overflow-hidden cursor-pointer hover:ring-2 hover:ring-[#2A9D8F] transition-all shrink-0"
+                                      title={`Ver ${att.kind === "video" ? "video" : "foto"}: ${att.fileName}`}
+                                    >
+                                      {att.thumbDataUrl ? (
+                                        <img
+                                          src={att.thumbDataUrl}
+                                          alt={att.fileName}
+                                          className="w-full h-full object-cover"
+                                        />
+                                      ) : (
+                                        <div className="w-full h-full flex items-center justify-center text-white">
+                                          {att.kind === "video" ? (
+                                            <Film className="w-4 h-4" />
+                                          ) : (
+                                            <ImageIcon className="w-4 h-4" />
+                                          )}
+                                        </div>
+                                      )}
+                                      {att.kind === "video" && (
+                                        <span className="absolute inset-0 bg-black/35 flex items-center justify-center">
+                                          <Play className="w-4 h-4 text-[#FFD23F] fill-current drop-shadow" />
+                                        </span>
+                                      )}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
                             </div>
                             <div className="flex items-center gap-1 shrink-0">
                               <button
@@ -1798,6 +2175,68 @@ export default function TecnicosDashboardPage() {
                 </div>
               </div>
 
+            </div>
+          </div>
+        )}
+
+        {/* Visor de Evidencia Multimedia (Foto / Video) de Incidencias */}
+        {mediaViewerState && (
+          <div
+            className="fixed inset-0 z-[60] bg-black/80 flex items-center justify-center p-3 sm:p-6 animate-in fade-in"
+            onClick={() => setMediaViewerState(null)}
+          >
+            <div
+              className="bg-[#FFFDF9] rounded-xl border-2 border-black shadow-[6px_6px_0px_#000] max-w-3xl w-full p-3 sm:p-4 space-y-3"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2 border-b-2 border-black pb-2">
+                <div className="min-w-0 flex items-center gap-2">
+                  {mediaViewerState.attachment.kind === "video" ? (
+                    <Film className="w-4 h-4 text-[#E76F51] shrink-0" />
+                  ) : (
+                    <ImageIcon className="w-4 h-4 text-[#2A9D8F] shrink-0" />
+                  )}
+                  <span className="text-xs font-mono font-bold text-black truncate">
+                    {mediaViewerState.attachment.fileName} (
+                    {formatBytesShort(mediaViewerState.attachment.sizeBytes)})
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMediaViewerState(null)}
+                  className="text-neutral-600 hover:text-black font-bold text-lg px-1.5 cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="bg-black rounded-lg border-2 border-black overflow-hidden flex items-center justify-center min-h-[240px] max-h-[75dvh]">
+                {mediaViewerState.loading ? (
+                  <span className="text-xs font-mono font-bold text-white py-12">
+                    Cargando evidencia multimedia desde MySQL...
+                  </span>
+                ) : mediaViewerState.dataUrl ? (
+                  mediaViewerState.attachment.kind === "video" ? (
+                    <video
+                      src={mediaViewerState.dataUrl}
+                      controls
+                      autoPlay
+                      playsInline
+                      className="max-w-full max-h-[72dvh] w-auto h-auto"
+                    />
+                  ) : (
+                    <img
+                      src={mediaViewerState.dataUrl}
+                      alt={mediaViewerState.attachment.fileName}
+                      className="max-w-full max-h-[72dvh] object-contain"
+                    />
+                  )
+                ) : (
+                  <span className="text-xs font-mono font-bold text-[#E76F51] py-12 px-4 text-center">
+                    No se pudo recuperar el archivo multimedia desde la base de datos.
+                  </span>
+                )}
+              </div>
             </div>
           </div>
         )}

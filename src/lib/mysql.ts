@@ -389,7 +389,7 @@ export async function ensureDatabaseInitialized(): Promise<void> {
           consumo_estimado VARCHAR(50) DEFAULT '450W',
           observaciones TEXT,
           componentes_json LONGTEXT NOT NULL,
-          incidencias_json TEXT DEFAULT NULL,
+          incidencias_json LONGTEXT DEFAULT NULL,
           updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
           INDEX idx_montaje_estado (estado),
           INDEX idx_montaje_tecnico (tecnico)
@@ -414,11 +414,33 @@ export async function ensureDatabaseInitialized(): Promise<void> {
 
       try {
         await pool.query(
-          "ALTER TABLE ordenes_montaje ADD COLUMN incidencias_json TEXT DEFAULT NULL"
+          "ALTER TABLE ordenes_montaje ADD COLUMN incidencias_json LONGTEXT DEFAULT NULL"
         );
       } catch {
         // La columna incidencias_json ya existe
       }
+
+      try {
+        await pool.query(
+          "ALTER TABLE ordenes_montaje MODIFY COLUMN incidencias_json LONGTEXT DEFAULT NULL"
+        );
+      } catch {
+        // La columna incidencias_json ya es LONGTEXT
+      }
+
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS montaje_incidencia_media (
+          media_id VARCHAR(80) PRIMARY KEY,
+          orden_id VARCHAR(60) NOT NULL,
+          kind VARCHAR(20) NOT NULL,
+          mime_type VARCHAR(100) NOT NULL,
+          file_name VARCHAR(255) NOT NULL DEFAULT '',
+          size_bytes INT NOT NULL DEFAULT 0,
+          data_url LONGTEXT NOT NULL,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          INDEX idx_inc_media_orden (orden_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+      `);
 
       await pool.query(`
         CREATE TABLE IF NOT EXISTS recepcion_cde_tickets (
@@ -1321,5 +1343,82 @@ export async function dbSavePortalConfig(key: string, value: unknown): Promise<v
        updated_at = NOW()`,
     [key.trim(), serialized]
   );
+}
+
+export interface DbIncidenciaMediaRecord {
+  mediaId: string;
+  orderId: string;
+  kind: "image" | "video";
+  mimeType: string;
+  fileName: string;
+  sizeBytes: number;
+  dataUrl: string;
+}
+
+export async function dbSaveIncidenciaMedia(
+  params: DbIncidenciaMediaRecord
+): Promise<void> {
+  await ensureDatabaseInitialized();
+  const pool = getPool();
+  await pool.query(
+    `INSERT INTO montaje_incidencia_media
+       (media_id, orden_id, kind, mime_type, file_name, size_bytes, data_url)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       orden_id = VALUES(orden_id),
+       kind = VALUES(kind),
+       mime_type = VALUES(mime_type),
+       file_name = VALUES(file_name),
+       size_bytes = VALUES(size_bytes),
+       data_url = VALUES(data_url)`,
+    [
+      params.mediaId.trim().slice(0, 80),
+      params.orderId.trim().slice(0, 60),
+      params.kind === "video" ? "video" : "image",
+      params.mimeType.trim().slice(0, 100),
+      params.fileName.trim().slice(0, 255),
+      Math.max(0, Number(params.sizeBytes) || 0),
+      params.dataUrl,
+    ]
+  );
+}
+
+export async function dbGetIncidenciaMedia(
+  mediaId: string
+): Promise<DbIncidenciaMediaRecord | null> {
+  const cleanId = String(mediaId || "").trim();
+  if (!cleanId) return null;
+  await ensureDatabaseInitialized();
+  const pool = getPool();
+  const [rows] = await pool.query<mysql.RowDataPacket[]>(
+    "SELECT media_id, orden_id, kind, mime_type, file_name, size_bytes, data_url FROM montaje_incidencia_media WHERE media_id = ? LIMIT 1",
+    [cleanId]
+  );
+  if (!rows || rows.length === 0) return null;
+  const r = rows[0];
+  return {
+    mediaId: String(r.media_id || ""),
+    orderId: String(r.orden_id || ""),
+    kind: r.kind === "video" ? "video" : "image",
+    mimeType: String(r.mime_type || ""),
+    fileName: String(r.file_name || ""),
+    sizeBytes: Number(r.size_bytes || 0),
+    dataUrl: String(r.data_url || ""),
+  };
+}
+
+export async function dbDeleteIncidenciaMedia(mediaIds: string[]): Promise<void> {
+  const cleanIds = Array.isArray(mediaIds)
+    ? mediaIds.map((id) => String(id || "").trim()).filter(Boolean)
+    : [];
+  if (cleanIds.length === 0) return;
+  await ensureDatabaseInitialized();
+  const pool = getPool();
+  for (const id of cleanIds) {
+    await pool.query(
+      "DELETE FROM montaje_incidencia_media WHERE media_id = ?",
+      [id]
+    );
+  }
 }
 

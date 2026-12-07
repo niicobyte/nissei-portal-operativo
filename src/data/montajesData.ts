@@ -199,6 +199,15 @@ export type TipoIncidenciaComponente =
   | "AJUSTE_PARA_FUNCIONAR"
   | "FALLA_DETECTADA";
 
+export interface IncidenciaMediaAttachment {
+  mediaId: string;
+  kind: "image" | "video";
+  mimeType: string;
+  fileName: string;
+  sizeBytes: number;
+  thumbDataUrl?: string;
+}
+
 export interface IncidenciaComponenteMontaje {
   id: string;
   sku: string;
@@ -209,6 +218,7 @@ export interface IncidenciaComponenteMontaje {
   reemplazo?: string;
   nuevoSku?: string;
   nuevoSerial?: string;
+  media?: IncidenciaMediaAttachment[];
   fecha: string;
   tecnico?: string;
 }
@@ -1235,6 +1245,92 @@ export async function updateMontajeIncidenciasAsync(
   }
 
   return updated;
+}
+
+const incidenciaMediaMemoryCache = new Map<string, string>();
+
+export function cacheIncidenciaMediaDataUrl(mediaId: string, dataUrl: string): void {
+  if (!mediaId || !dataUrl) return;
+  incidenciaMediaMemoryCache.set(mediaId, dataUrl);
+}
+
+export async function uploadIncidenciaMediaAsync(
+  item: IncidenciaMediaAttachment & { orderId: string; dataUrl: string }
+): Promise<boolean> {
+  if (item.mediaId && item.dataUrl) {
+    incidenciaMediaMemoryCache.set(item.mediaId, item.dataUrl);
+  }
+  if (typeof window === "undefined") return false;
+  try {
+    const res = await fetch("/api/db", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "SAVE_INCIDENCIA_MEDIA",
+        mediaId: item.mediaId,
+        orderId: item.orderId,
+        kind: item.kind,
+        mimeType: item.mimeType,
+        fileName: item.fileName,
+        sizeBytes: item.sizeBytes,
+        dataUrl: item.dataUrl,
+      }),
+    });
+    const json = await res.json().catch(() => null);
+    return Boolean(res.ok && json?.ok);
+  } catch (err) {
+    console.error("[MySQL Error Save Incidencia Media]", err);
+    return false;
+  }
+}
+
+export async function fetchIncidenciaMediaDataUrl(
+  mediaId: string
+): Promise<string | null> {
+  const cleanId = String(mediaId || "").trim();
+  if (!cleanId) return null;
+  const cached = incidenciaMediaMemoryCache.get(cleanId);
+  if (cached) return cached;
+  if (typeof window === "undefined") return null;
+
+  try {
+    const res = await fetch(
+      `/api/db?module=incidencia_media&mediaId=${encodeURIComponent(cleanId)}`,
+      { cache: "no-store" }
+    );
+    const json = await res.json().catch(() => null);
+    const dataUrl = json?.media?.dataUrl;
+    if (res.ok && json?.ok && typeof dataUrl === "string" && dataUrl) {
+      incidenciaMediaMemoryCache.set(cleanId, dataUrl);
+      return dataUrl;
+    }
+  } catch (err) {
+    console.error("[MySQL Error Fetch Incidencia Media]", err);
+  }
+  return null;
+}
+
+export async function deleteIncidenciaMediaAsync(mediaIds: string[]): Promise<void> {
+  const cleanIds = Array.isArray(mediaIds)
+    ? mediaIds.map((id) => String(id || "").trim()).filter(Boolean)
+    : [];
+  if (cleanIds.length === 0) return;
+  for (const id of cleanIds) {
+    incidenciaMediaMemoryCache.delete(id);
+  }
+  if (typeof window === "undefined") return;
+  try {
+    await fetch("/api/db", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "DELETE_INCIDENCIA_MEDIA",
+        mediaIds: cleanIds,
+      }),
+    });
+  } catch (err) {
+    console.error("[MySQL Error Delete Incidencia Media]", err);
+  }
 }
 
 export function resetMontajes(): OrdenMontajeReal[] {

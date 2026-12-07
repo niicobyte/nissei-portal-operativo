@@ -15,6 +15,9 @@ import {
   dbGetCatalogoSku,
   dbGetPortalConfig,
   dbSavePortalConfig,
+  dbSaveIncidenciaMedia,
+  dbGetIncidenciaMedia,
+  dbDeleteIncidenciaMedia,
   upsertSkusToMySQL,
   seedReparacionesTable,
   seedRecepcionTable,
@@ -91,6 +94,23 @@ export async function GET(req: NextRequest) {
     if (mod === "catalogo_sku") {
       const data = await dbGetCatalogoSku();
       return NextResponse.json({ ok: true, serverInfo, data });
+    }
+    if (mod === "incidencia_media") {
+      const mediaId = (searchParams.get("mediaId") || "").trim();
+      if (!mediaId) {
+        return NextResponse.json(
+          { ok: false, error: "El parámetro mediaId es requerido." },
+          { status: 400 }
+        );
+      }
+      const media = await dbGetIncidenciaMedia(mediaId);
+      if (!media) {
+        return NextResponse.json(
+          { ok: false, error: "Archivo multimedia no encontrado." },
+          { status: 404 }
+        );
+      }
+      return NextResponse.json({ ok: true, serverInfo, media });
     }
 
     const [reparaciones, recepcion, montajes, usuarios, cde, crossMatches, checkins, catalogoSku] = await Promise.all([
@@ -1081,6 +1101,52 @@ export async function POST(req: NextRequest) {
       }
       const data = await dbGetMontajes();
       return NextResponse.json({ ok: true, data });
+    }
+
+    // 9.d Guardar imagen o video de evidencia de incidencia en tabla dedicada MySQL
+    if (action === "SAVE_INCIDENCIA_MEDIA") {
+      const { mediaId, orderId, kind, mimeType, fileName, sizeBytes, dataUrl } =
+        body || {};
+      const cleanId = String(mediaId || "").trim();
+      const cleanOrderId = String(orderId || "").trim();
+      const cleanDataUrl = typeof dataUrl === "string" ? dataUrl.trim() : "";
+      const isValidDataUrl =
+        cleanDataUrl.startsWith("data:image/") ||
+        cleanDataUrl.startsWith("data:video/");
+
+      if (!cleanId || !cleanOrderId || !isValidDataUrl) {
+        return NextResponse.json(
+          { ok: false, error: "Datos multimedia inválidos o incompletos." },
+          { status: 400 }
+        );
+      }
+      if (cleanDataUrl.length > 28_000_000) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: "El archivo multimedia excede el límite máximo permitido (~20 MB).",
+          },
+          { status: 413 }
+        );
+      }
+
+      await dbSaveIncidenciaMedia({
+        mediaId: cleanId,
+        orderId: cleanOrderId,
+        kind: kind === "video" || cleanDataUrl.startsWith("data:video/") ? "video" : "image",
+        mimeType: String(mimeType || (cleanDataUrl.startsWith("data:video/") ? "video/mp4" : "image/jpeg")),
+        fileName: String(fileName || ""),
+        sizeBytes: Number(sizeBytes || 0),
+        dataUrl: cleanDataUrl,
+      });
+      return NextResponse.json({ ok: true });
+    }
+
+    // 9.e Eliminar archivos multimedia asociados a una incidencia borrada
+    if (action === "DELETE_INCIDENCIA_MEDIA") {
+      const ids = Array.isArray(body?.mediaIds) ? body.mediaIds : [];
+      await dbDeleteIncidenciaMedia(ids);
+      return NextResponse.json({ ok: true });
     }
 
     // 10. Restablecer órdenes de Montaje
