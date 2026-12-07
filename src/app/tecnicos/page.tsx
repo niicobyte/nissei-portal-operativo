@@ -1566,564 +1566,593 @@ export default function TecnicosDashboardPage() {
           </div>
         </section>
 
-        {/* Modal de Detalle Completo de Orden de Montaje */}
-        {/* Modal de Detalle Completo de la Orden (Neo-Brutalismo Retro) */}
+        {/* Modal de Detalle Completo de la Orden (Diseño Horizontal Panorámico estilo Recepción) */}
         {selectedOrderForDetail && (
-          <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-2 sm:p-4 animate-in fade-in">
-            <div className="bg-[#FFFDF9] rounded-xl max-w-[96vw] sm:max-w-2xl w-full p-4 sm:p-6 shadow-[4px_4px_0px_#000] sm:shadow-[6px_6px_0px_#000] space-y-4 border-2 border-black max-h-[94dvh] overflow-y-auto overscroll-contain">
-              
-              <div className="flex items-start justify-between gap-2 border-b-2 border-black pb-3">
-                <div className="min-w-0">
-                  <span className="text-[11px] font-mono text-neutral-700 uppercase font-bold tracking-wider block">
-                    DETALLE DE ORDEN DE MONTAJE &amp; TALLER
-                  </span>
-                  <h3 className="text-base sm:text-lg font-heading font-extrabold text-black break-words">
+          <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-1.5 sm:p-3 lg:p-4 animate-in fade-in">
+            <div className="bg-[#FFFDF9] rounded-xl max-w-[98vw] xl:max-w-6xl 2xl:max-w-7xl w-full p-3 sm:p-4 lg:p-5 shadow-[4px_4px_0px_#000] sm:shadow-[6px_6px_0px_#000] space-y-3 border-2 border-black max-h-[95dvh] overflow-y-auto overscroll-contain">
+
+              {/* Cabecera Horizontal Compacta */}
+              <div className="flex items-start sm:items-center justify-between border-b-2 border-black pb-2.5 gap-2.5 sm:gap-3 flex-wrap">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[10px] font-mono text-neutral-600 uppercase tracking-wider font-bold">
+                      DETALLE DE ORDEN DE MONTAJE &amp; TALLER
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-[#FFD23F] text-black border border-black shadow-[1px_1px_0px_#000]">
+                      {selectedOrderForDetail.tipo_servicio === "Montaje"
+                        ? "Montaje de PC"
+                        : "Expansión Notebook"}
+                      {selectedOrderForDetail.cantidadEquipos > 1
+                        ? ` · ${selectedOrderForDetail.cantidadEquipos} equipos`
+                        : ""}
+                    </span>
+                    <span className="text-[11px] font-mono text-neutral-700">
+                      Reg: <strong className="text-black">{selectedOrderForDetail.nro_reg}</strong>
+                    </span>
+                  </div>
+                  <h3 className="text-sm sm:text-lg 2xl:text-xl font-heading font-extrabold text-black break-words mt-0.5">
                     Orden #{selectedOrderForDetail.id} · {selectedOrderForDetail.cliente}
                   </h3>
                 </div>
-                <button
-                  onClick={() => setSelectedOrderForDetail(null)}
-                  className="text-neutral-500 hover:text-black text-xl font-bold p-1 cursor-pointer transition-colors shrink-0"
-                >
-                  ✕
-                </button>
-              </div>
 
-              {/* Ficha Resumen */}
-              <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs bg-[#FAF6EE] p-3.5 rounded-lg border-2 border-black shadow-[2px_2px_0px_#000]">
-                <div>
-                  <span className="text-neutral-700 block font-mono text-[10px] uppercase font-bold">Nº Registro Interno:</span>
-                  <strong className="text-black font-mono text-sm">{selectedOrderForDetail.nro_reg}</strong>
-                </div>
-                <div>
-                  <span className="text-neutral-700 block font-mono text-[10px] uppercase font-bold">Vendedor:</span>
-                  <span className="text-black font-bold break-words block">{selectedOrderForDetail.vendedor}</span>
-                </div>
-                <div>
-                  <span className="text-neutral-700 block font-mono text-[10px] uppercase font-bold">Canal:</span>
-                  <span className="text-neutral-800 font-mono text-[11px] font-semibold">{selectedOrderForDetail.canal}</span>
-                </div>
-                <div>
-                  <span className="text-neutral-700 block font-mono text-[10px] uppercase font-bold">Modalidad:</span>
-                  <span className="font-bold text-black">
-                    {selectedOrderForDetail.tipo_servicio === "Montaje" ? "Montaje de PC" : "Expansión Notebook"}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-neutral-700 block font-mono text-[10px] uppercase font-bold">Técnico Asignado:</span>
-                  <strong className="text-black font-bold">{selectedOrderForDetail.tecnico}</strong>
-                </div>
-                <div>
-                  <span className="text-neutral-700 block font-mono text-[10px] uppercase font-bold">Prioridad:</span>
-                  <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full font-mono border border-black shadow-[1px_1px_0px_#000] ${
-                    selectedOrderForDetail.prioridad === "URGENTE"
-                      ? "bg-[#E76F51] text-white"
-                      : selectedOrderForDetail.prioridad === "EXPRESS"
-                      ? "bg-[#FFD23F] text-black"
-                      : "bg-[#FFFDF9] text-black"
-                  }`}>
+                <div className="flex items-center gap-2 shrink-0 ml-auto sm:ml-0 flex-wrap justify-end">
+                  <span
+                    className={`inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full font-mono border-2 border-black shadow-[1px_1px_0px_#000] ${
+                      selectedOrderForDetail.prioridad === "URGENTE"
+                        ? "bg-[#E76F51] text-white"
+                        : selectedOrderForDetail.prioridad === "EXPRESS"
+                        ? "bg-[#FFD23F] text-black"
+                        : "bg-[#FFFDF9] text-black"
+                    }`}
+                  >
                     {selectedOrderForDetail.prioridad}
                   </span>
-                </div>
-                <div>
-                  <span className="text-neutral-700 block font-mono text-[10px] uppercase font-bold">Fecha Facturación:</span>
-                  <span className="text-black font-mono font-semibold">{selectedOrderForDetail.fecha_facturacion}</span>
-                </div>
-                <div>
-                  <span className="text-neutral-700 block font-mono text-[10px] uppercase font-bold">Fecha Prometida:</span>
-                  <span className="text-black font-mono font-semibold">{selectedOrderForDetail.fecha_montaje}</span>
-                </div>
-                <div>
-                  <span className="text-neutral-700 block font-mono text-[10px] uppercase font-bold">Estado:</span>
-                  <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full font-mono border border-black shadow-[1px_1px_0px_#000] ${
-                    selectedOrderForDetail.estado === "Entregado"
-                      ? "bg-[#2A9D8F] text-white"
-                      : "bg-[#FFD23F] text-black"
-                  }`}>
+                  <span className="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full font-mono border-2 border-black bg-[#FAF6EE] text-black shadow-[1px_1px_0px_#000]">
+                    QA {selectedOrderForDetail.progreso}%
+                  </span>
+                  <span
+                    className={`inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full font-mono border-2 border-black shadow-[1px_1px_0px_#000] ${
+                      selectedOrderForDetail.estado === "Entregado"
+                        ? "bg-[#2A9D8F] text-white"
+                        : "bg-[#FFD23F] text-black"
+                    }`}
+                  >
                     {selectedOrderForDetail.estado}
                   </span>
+                  <button
+                    onClick={() => setSelectedOrderForDetail(null)}
+                    className="w-8 h-8 rounded-lg bg-[#FAF6EE] hover:bg-[#E76F51] hover:text-white text-black font-extrabold flex items-center justify-center border-2 border-black shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer shrink-0"
+                    title="Cerrar ventana"
+                  >
+                    ✕
+                  </button>
                 </div>
-                <div>
-                  <span className="text-neutral-700 block font-mono text-[10px] uppercase font-bold">Progreso QA:</span>
-                  <strong className="text-black font-mono font-extrabold">{selectedOrderForDetail.progreso}%</strong>
+              </div>
+
+              {/* Barra Horizontal de Metadatos en 6 Columnas */}
+              <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3 bg-[#FAF6EE] px-3 sm:px-3.5 py-2.5 rounded-lg border-2 border-black shadow-[2px_2px_0px_#000] text-xs items-start">
+                <div className="min-w-0">
+                  <span className="text-neutral-700 block text-[11px] font-bold">Cliente</span>
+                  <strong className="text-black text-xs sm:text-sm break-words leading-snug block font-heading">
+                    {selectedOrderForDetail.cliente}
+                  </strong>
+                </div>
+                <div className="min-w-0">
+                  <span className="text-neutral-700 block text-[11px] font-bold">Nº Registro Interno</span>
+                  <strong className="text-black font-mono text-xs sm:text-sm break-all block font-bold">
+                    {selectedOrderForDetail.nro_reg}
+                  </strong>
+                </div>
+                <div className="min-w-0">
+                  <span className="text-neutral-700 block text-[11px] font-bold">Vendedor / Canal</span>
+                  <strong className="text-black font-bold text-xs break-words block">
+                    {selectedOrderForDetail.vendedor}
+                  </strong>
+                  <span className="text-neutral-700 font-mono text-[10.5px] font-semibold block">
+                    {selectedOrderForDetail.canal}
+                  </span>
+                </div>
+                <div className="min-w-0">
+                  <span className="text-neutral-700 block text-[11px] font-bold">Técnico Asignado</span>
+                  <strong className="text-black font-bold text-xs break-words block">
+                    {selectedOrderForDetail.tecnico || "Sin Asignar"}
+                  </strong>
+                </div>
+                <div className="min-w-0">
+                  <span className="text-neutral-700 block text-[11px] font-bold">Fecha Facturación</span>
+                  <strong className="text-black font-mono text-xs font-semibold block">
+                    {selectedOrderForDetail.fecha_facturacion}
+                  </strong>
+                </div>
+                <div className="min-w-0">
+                  <span className="text-neutral-700 block text-[11px] font-bold">Fecha Prometida</span>
+                  <strong className="text-black font-mono text-xs font-semibold block">
+                    {selectedOrderForDetail.fecha_montaje}
+                  </strong>
                 </div>
                 {selectedOrderForDetail.facturasAdicionales &&
                   selectedOrderForDetail.facturasAdicionales.length > 0 && (
-                    <div className="col-span-full pt-2 border-t border-black/15 space-y-1">
-                      <span className="text-neutral-700 block font-mono text-[10px] uppercase font-bold">
-                        Facturas Adicionales de Componentes:
+                    <div className="col-span-full pt-2 border-t border-black/15 flex items-center gap-1.5 flex-wrap">
+                      <span className="text-neutral-700 font-mono text-[10px] uppercase font-bold mr-1">
+                        Facturas Adicionales:
                       </span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {selectedOrderForDetail.facturasAdicionales.map((f, idx) => (
-                          <span
-                            key={idx}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-black font-mono text-[11px] font-bold text-black shadow-[1px_1px_0px_#000]"
-                          >
-                            Factura #{idx + 2}: {f.nro_reg}
-                            {f.fecha_facturacion ? ` · ${f.fecha_facturacion}` : ""}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-              </div>
-
-              {/* Componentes Verificados */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-heading font-extrabold text-black">
-                    Componentes de Hardware ({selectedOrderForDetail.componentes.length} ítems):
-                  </span>
-                </div>
-                <div className="max-h-64 overflow-y-auto divide-y divide-black/10 border-2 border-black rounded-lg p-2.5 bg-[#FAF6EE] shadow-[2px_2px_0px_#000] space-y-1.5">
-                  {selectedOrderForDetail.componentes.map((c, i) => {
-                    const ramKit =
-                      c.categoria === "RAM"
-                        ? detectRamKitInfo(c.descripcion)
-                        : null;
-                    const nombreBasico = formatearNombreComponenteBasico(
-                      c.descripcion,
-                      c.categoria
-                    );
-                    const fullDesc = formatInlineText(c.descripcion);
-                    const showFullDesc =
-                      Boolean(fullDesc) &&
-                      fullDesc.toLowerCase() !== nombreBasico.trim().toLowerCase();
-                    const formattedSeriales = c.seriales
-                      ? c.seriales.includes("|")
-                        ? c.seriales
-                            .split(/\s*\|\s*/)
-                            .map((s, idx) => `S${idx + 1}: ${s.trim()}`)
-                            .join(" · ")
-                        : c.seriales
-                      : "";
-                    return (
-                      <div key={i} className="text-xs flex flex-col sm:flex-row sm:items-start justify-between gap-1.5 pt-2 first:pt-0.5">
-                        <div className="min-w-0 flex-1 pr-2 space-y-0.5">
-                          <div className="break-words whitespace-normal leading-snug">
-                            <span className="inline-block text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-[#FFD23F] text-black border border-black mr-1.5 shadow-[1px_1px_0px_#000]">
-                              {c.categoria}
-                            </span>
-                            {ramKit && ramKit.isKit && (
-                              <span className="inline-block text-[10px] font-mono font-black px-1.5 py-0.2 rounded bg-white text-black border border-black mr-1.5 shadow-[1px_1px_0px_#000]">
-                                {ramKit.label} · {ramKit.sticks} Sticks
-                              </span>
-                            )}
-                            <span className="font-bold text-black">
-                              {nombreBasico}
-                            </span>
-                          </div>
-                          {showFullDesc && (
-                            <p className="text-[11px] font-mono text-neutral-700 break-words whitespace-normal leading-snug">
-                              {fullDesc}
-                            </p>
-                          )}
-                        </div>
-                        <div className="font-mono text-[11px] text-neutral-700 shrink-0 font-semibold break-all sm:text-right">
-                          SKU: {c.sku} {formattedSeriales ? `· S/N: ${formattedSeriales}` : ""}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Observaciones */}
-              {detailObservaciones && (
-                <div className="text-xs bg-[#FFD23F]/20 border-2 border-black p-2.5 rounded-lg shadow-[2px_2px_0px_#000]">
-                  <p className="text-neutral-900 text-[11px] leading-relaxed font-medium">
-                    <span className="font-heading font-extrabold text-black uppercase mr-1.5">
-                      Instrucciones &amp; Observaciones:
-                    </span>
-                    {formatInlineText(detailObservaciones)}
-                  </p>
-                </div>
-              )}
-
-              {/* Incidencias, Fallos, Cambios o Ajustes Técnicos en Taller */}
-              <div className="border-2 border-black rounded-lg p-3 bg-[#FAF6EE] shadow-[2px_2px_0px_#000] space-y-3">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-1.5">
-                    <AlertTriangle className="w-4 h-4 text-[#E76F51] shrink-0" />
-                    <span className="text-xs font-heading font-extrabold text-black uppercase">
-                      Fallo, Cambio o Ajuste Técnico de Componente
-                    </span>
-                  </div>
-                  <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-white border border-black text-neutral-800">
-                    {selectedOrderForDetail.incidenciasComponentes?.length || 0} registradas
-                  </span>
-                </div>
-
-                {/* Formulario compacto de registro */}
-                <div className="space-y-2.5 bg-white border-2 border-black rounded-lg p-2.5">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                      <label className="text-[10px] font-mono font-bold uppercase text-neutral-700 block">
-                        Componente afectado *
-                      </label>
-                      <CleanSelect
-                        value={incCompKey}
-                        onChange={(val) => {
-                          setIncCompKey(val || "GENERAL");
-                        }}
-                        options={[
-                          ...selectedOrderForDetail.componentes.map((c, idx) => ({
-                            value: String(idx),
-                            label: `[${c.categoria}] ${formatearNombreComponenteBasico(
-                              c.descripcion,
-                              c.categoria
-                            )}${c.sku ? ` · SKU ${c.sku}` : ""}`,
-                          })),
-                          {
-                            value: "GENERAL",
-                            label: "GENERAL / OTRO COMPONENTE DEL EQUIPO",
-                          },
-                        ]}
-                        size="sm"
-                        fullWidth
-                        dropdownWidth="w-full"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="text-[10px] font-mono font-bold uppercase text-neutral-700 block">
-                        Acción / Tipo de incidencia
-                      </label>
-                      <div className="grid grid-cols-3 gap-1">
-                        {[
-                          { id: "CAMBIO_POR_FALLO" as const, label: "Cambio x Fallo" },
-                          { id: "AJUSTE_PARA_FUNCIONAR" as const, label: "Ajuste / Fix" },
-                          { id: "FALLA_DETECTADA" as const, label: "Solo Falla" },
-                        ].map((opt) => {
-                          const active = incTipo === opt.id;
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              onClick={() => setIncTipo(opt.id)}
-                              className={`px-1.5 py-1.5 rounded border-2 border-black text-[10px] font-heading font-extrabold cursor-pointer transition-all truncate ${
-                                active
-                                  ? opt.id === "CAMBIO_POR_FALLO"
-                                    ? "bg-[#E76F51] text-white shadow-[1px_1px_0px_#000]"
-                                    : opt.id === "AJUSTE_PARA_FUNCIONAR"
-                                    ? "bg-[#2A9D8F] text-white shadow-[1px_1px_0px_#000]"
-                                    : "bg-[#FFD23F] text-black shadow-[1px_1px_0px_#000]"
-                                  : "bg-[#FAF6EE] text-black hover:bg-neutral-100"
-                              }`}
-                              title={opt.label}
-                            >
-                              {opt.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-mono font-bold uppercase text-neutral-700 block">
-                      Falla detectada o qué se tuvo que hacer para que funcione *
-                    </label>
-                    <input
-                      type="text"
-                      value={incDetalle}
-                      onChange={(e) => setIncDetalle(e.target.value.replace(/\r?\n/g, " "))}
-                      onPaste={(e) => {
-                        const items = Array.from(e.clipboardData?.items || []);
-                        const pastedFiles = items
-                          .filter((it) => it.kind === "file" && it.type.startsWith("image/"))
-                          .map((it) => it.getAsFile())
-                          .filter((f): f is File => Boolean(f));
-                        if (pastedFiles.length > 0) {
-                          e.preventDefault();
-                          void handleAttachMediaFiles(pastedFiles);
-                        }
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          void handleRegistrarIncidencia();
-                        }
-                      }}
-                      placeholder={
-                        incTipo === "CAMBIO_POR_FALLO"
-                          ? "Ej: GPU no daba imagen en banco, se reemplazó por otra unidad nueva"
-                          : incTipo === "AJUSTE_PARA_FUNCIONAR"
-                          ? "Ej: Se actualizó BIOS F32 para reconocer el procesador Ryzen / perfil XMP"
-                          : "Ej: Puerto HDMI sin señal en pruebas iniciales"
-                      }
-                      className="w-full px-2.5 py-1.5 text-xs bg-[#FFFDF9] border-2 border-black rounded-md font-medium text-black placeholder:text-neutral-400 focus:outline-none focus:bg-white"
-                    />
-                  </div>
-
-                  {/* Carga de Evidencia Multimedia (Fotos / Videos) */}
-                  <div className="space-y-2 pt-1 border-t border-black/15">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <input
-                          ref={mediaInputRef}
-                          type="file"
-                          accept="image/*,video/mp4,video/webm,video/quicktime"
-                          multiple
-                          className="hidden"
-                          onChange={(e) => {
-                            if (e.target.files && e.target.files.length > 0) {
-                              void handleAttachMediaFiles(e.target.files);
-                              e.target.value = "";
-                            }
-                          }}
-                        />
-                        <button
-                          type="button"
-                          disabled={
-                            isProcessingMedia ||
-                            incPendingMedia.length >= MAX_INCIDENCIA_MEDIA_FILES
-                          }
-                          onClick={() => mediaInputRef.current?.click()}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border-2 border-black bg-[#FAF6EE] hover:bg-[#FFD23F]/40 disabled:opacity-45 text-black text-[11px] font-heading font-extrabold cursor-pointer shadow-[1px_1px_0px_#000] transition-colors"
+                      {selectedOrderForDetail.facturasAdicionales.map((f, idx) => (
+                        <span
+                          key={idx}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-black font-mono text-[11px] font-bold text-black shadow-[1px_1px_0px_#000]"
                         >
-                          <Paperclip className="w-3.5 h-3.5" />
-                          <span>
-                            {isProcessingMedia
-                              ? "Procesando..."
-                              : "Adjuntar Foto / Video"}
-                          </span>
-                        </button>
-                        <span className="text-[10px] font-mono text-neutral-600">
-                          Máx. {MAX_INCIDENCIA_MEDIA_FILES} archivos · Video ≤ 15 MB · Podés pegar captura con Ctrl+V
+                          Factura #{idx + 2}: {f.nro_reg}
+                          {f.fecha_facturacion ? ` · ${f.fecha_facturacion}` : ""}
                         </span>
-                      </div>
-                    </div>
-
-                    {incPendingMedia.length > 0 && (
-                      <div className="flex items-center gap-2 flex-wrap">
-                        {incPendingMedia.map((att) => (
-                          <div
-                            key={att.mediaId}
-                            className="relative group w-16 h-16 rounded-md border-2 border-black bg-neutral-900 overflow-hidden shadow-[1px_1px_0px_#000]"
-                            title={`${att.fileName} (${formatBytesShort(att.sizeBytes)})`}
-                          >
-                            {att.thumbDataUrl ? (
-                              <img
-                                src={att.thumbDataUrl}
-                                alt={att.fileName}
-                                className="w-full h-full object-cover"
-                              />
-                            ) : (
-                              <div className="w-full h-full flex flex-col items-center justify-center text-white p-1">
-                                <Film className="w-5 h-5" />
-                                <span className="text-[8px] font-mono font-bold mt-0.5 truncate max-w-full">
-                                  VIDEO
-                                </span>
-                              </div>
-                            )}
-                            {att.kind === "video" && (
-                              <span className="absolute bottom-0.5 left-0.5 px-1 py-0.2 rounded bg-black/85 text-[#FFD23F] text-[8px] font-mono font-extrabold inline-flex items-center gap-0.5">
-                                <Play className="w-2 h-2 fill-current" />
-                                {formatBytesShort(att.sizeBytes)}
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setIncPendingMedia((prev) =>
-                                  prev.filter((p) => p.mediaId !== att.mediaId)
-                                )
-                              }
-                              className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/85 text-white hover:bg-[#E76F51] text-[10px] font-bold flex items-center justify-center cursor-pointer"
-                              title="Quitar archivo"
-                            >
-                              ✕
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {incTipo === "CAMBIO_POR_FALLO" && (
-                    <div className="space-y-2 pt-1 border-t border-black/15">
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-mono font-bold uppercase text-neutral-700 block">
-                          Pieza / Modelo de reemplazo o detalle del cambio (opcional)
-                        </label>
-                        <input
-                          type="text"
-                          value={incReemplazo}
-                          onChange={(e) => setIncReemplazo(e.target.value.replace(/\r?\n/g, " "))}
-                          placeholder="Ej: Mismo modelo nuevo sellado / Asus Dual RTX 3050..."
-                          className="w-full px-2.5 py-1.5 text-xs bg-[#FFFDF9] border-2 border-black rounded-md font-medium text-black placeholder:text-neutral-400 focus:outline-none focus:bg-white"
-                        />
-                      </div>
-
-                      {incCompKey !== "GENERAL" && (
-                        <div className="space-y-1.5">
-                          <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-black cursor-pointer select-none">
-                            <input
-                              type="checkbox"
-                              checked={incActualizarPieza}
-                              onChange={(e) => setIncActualizarPieza(e.target.checked)}
-                              className="w-3.5 h-3.5 accent-black cursor-pointer"
-                            />
-                            <RefreshCw className="w-3 h-3 text-[#2A9D8F]" />
-                            Actualizar SKU / Serial del componente reemplazado en la orden
-                          </label>
-                          {incActualizarPieza && (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                              <input
-                                type="text"
-                                value={incNuevoSku}
-                                onChange={(e) => setIncNuevoSku(e.target.value.replace(/\r?\n/g, ""))}
-                                placeholder="Nuevo SKU (si cambió)"
-                                className="w-full px-2.5 py-1 text-xs font-mono bg-[#FFFDF9] border-2 border-black rounded-md text-black placeholder:text-neutral-400"
-                              />
-                              <input
-                                type="text"
-                                value={incNuevoSerial}
-                                onChange={(e) => setIncNuevoSerial(e.target.value.replace(/\r?\n/g, ""))}
-                                placeholder="Nuevo Serial / S/N físico"
-                                className="w-full px-2.5 py-1 text-xs font-mono bg-[#FFFDF9] border-2 border-black rounded-md text-black placeholder:text-neutral-400"
-                              />
-                            </div>
-                          )}
-                        </div>
-                      )}
+                      ))}
                     </div>
                   )}
+              </div>
 
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      disabled={isSavingIncidencia || !incDetalle.trim()}
-                      onClick={() => void handleRegistrarIncidencia()}
-                      className="px-3 py-1.5 bg-black hover:bg-neutral-800 disabled:opacity-45 text-[#FFD23F] text-xs font-heading font-extrabold rounded-md border-2 border-black shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer transition-all"
-                    >
-                      {isSavingIncidencia ? "Guardando..." : "+ Guardar Incidencia"}
-                    </button>
-                  </div>
-                </div>
+              {/* Cuerpo Principal en 2 Columnas Horizontales */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 items-start">
 
-                {/* Historial de incidencias guardadas */}
-                {selectedOrderForDetail.incidenciasComponentes &&
-                  selectedOrderForDetail.incidenciasComponentes.length > 0 && (
-                    <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
-                      {selectedOrderForDetail.incidenciasComponentes.map((inc) => {
-                        const badgeClass =
-                          inc.tipo === "CAMBIO_POR_FALLO"
-                            ? "bg-[#E76F51] text-white"
-                            : inc.tipo === "AJUSTE_PARA_FUNCIONAR"
-                            ? "bg-[#2A9D8F] text-white"
-                            : "bg-[#FFD23F] text-black";
-                        const badgeLabel =
-                          inc.tipo === "CAMBIO_POR_FALLO"
-                            ? "Cambio x Fallo"
-                            : inc.tipo === "AJUSTE_PARA_FUNCIONAR"
-                            ? "Ajuste Técnico"
-                            : "Falla Detectada";
+                {/* COLUMNA IZQUIERDA: Componentes de Hardware + Observaciones */}
+                <div className="space-y-3 min-w-0">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-heading font-extrabold text-black uppercase tracking-wide">
+                        Componentes de Hardware ({selectedOrderForDetail.componentes.length} ítems)
+                      </span>
+                    </div>
+                    <div className="max-h-72 lg:max-h-[420px] overflow-y-auto divide-y divide-black/10 border-2 border-black rounded-lg p-2.5 bg-[#FAF6EE] shadow-[2px_2px_0px_#000] space-y-2">
+                      {selectedOrderForDetail.componentes.map((c, i) => {
+                        const ramKit =
+                          c.categoria === "RAM"
+                            ? detectRamKitInfo(c.descripcion)
+                            : null;
+                        const nombreBasico = formatearNombreComponenteBasico(
+                          c.descripcion,
+                          c.categoria
+                        );
+                        const fullDesc = formatInlineText(c.descripcion);
+                        const showFullDesc =
+                          Boolean(fullDesc) &&
+                          fullDesc.toLowerCase() !== nombreBasico.trim().toLowerCase();
+                        const formattedSeriales = c.seriales
+                          ? c.seriales.includes("|")
+                            ? c.seriales
+                                .split(/\s*\|\s*/)
+                                .map((s, idx) => `S${idx + 1}: ${s.trim()}`)
+                                .join(" · ")
+                            : c.seriales
+                          : "";
                         return (
-                          <div
-                            key={inc.id}
-                            className="bg-white border-2 border-black rounded-md p-2 text-xs flex items-start justify-between gap-2 shadow-[1px_1px_0px_#000]"
-                          >
-                            <div className="min-w-0 space-y-0.5">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span
-                                  className={`text-[9.5px] font-mono font-extrabold px-1.5 py-0.5 rounded border border-black uppercase ${badgeClass}`}
-                                >
-                                  {badgeLabel}
+                          <div key={i} className="text-xs space-y-1 pt-2 first:pt-0.5">
+                            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-1.5">
+                              <div className="min-w-0 flex-1 break-words whitespace-normal leading-snug">
+                                <span className="inline-block text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-[#FFD23F] text-black border border-black mr-1.5 shadow-[1px_1px_0px_#000]">
+                                  {c.categoria}
                                 </span>
-                                <span className="font-bold text-black">
-                                  {formatearNombreComponenteBasico(
-                                    inc.descripcionComponente,
-                                    inc.categoria
-                                  )}
-                                </span>
-                                {inc.sku && (
-                                  <span className="text-[10px] font-mono text-neutral-600 font-semibold">
-                                    (SKU: {inc.sku})
+                                {ramKit && ramKit.isKit && (
+                                  <span className="inline-block text-[10px] font-mono font-black px-1.5 py-0.2 rounded bg-white text-black border border-black mr-1.5 shadow-[1px_1px_0px_#000]">
+                                    {ramKit.label} · {ramKit.sticks} Sticks
                                   </span>
                                 )}
-                                <span className="text-[10px] font-mono text-neutral-500">
-                                  · {inc.fecha}
+                                <span className="font-bold text-black">
+                                  {nombreBasico}
                                 </span>
                               </div>
-                              <p className="text-[11px] text-neutral-900 font-medium leading-snug">
-                                {formatInlineText(inc.detalle)}
-                                {inc.reemplazo ? ` → Reemplazo: ${formatInlineText(inc.reemplazo)}` : ""}
-                                {inc.nuevoSku ? ` · Nuevo SKU: ${inc.nuevoSku}` : ""}
-                                {inc.nuevoSerial ? ` · Nuevo S/N: ${inc.nuevoSerial}` : ""}
+                              <div className="font-mono text-[11px] text-neutral-700 font-semibold sm:max-w-[44%] break-words sm:text-right leading-snug">
+                                SKU: {c.sku}
+                                {formattedSeriales ? ` · S/N: ${formattedSeriales}` : ""}
+                              </div>
+                            </div>
+                            {showFullDesc && (
+                              <p className="text-[11px] font-mono text-neutral-700 break-words whitespace-normal leading-snug">
+                                {fullDesc}
                               </p>
-                              {inc.media && inc.media.length > 0 && (
-                                <div className="flex items-center gap-1.5 flex-wrap pt-1">
-                                  {inc.media.map((att) => (
-                                    <button
-                                      key={att.mediaId}
-                                      type="button"
-                                      onClick={() => void handleOpenMediaViewer(att)}
-                                      className="relative w-12 h-12 rounded border border-black bg-neutral-900 overflow-hidden cursor-pointer hover:ring-2 hover:ring-[#2A9D8F] transition-all shrink-0"
-                                      title={`Ver ${att.kind === "video" ? "video" : "foto"}: ${att.fileName}`}
-                                    >
-                                      {att.thumbDataUrl ? (
-                                        <img
-                                          src={att.thumbDataUrl}
-                                          alt={att.fileName}
-                                          className="w-full h-full object-cover"
-                                        />
-                                      ) : (
-                                        <div className="w-full h-full flex items-center justify-center text-white">
-                                          {att.kind === "video" ? (
-                                            <Film className="w-4 h-4" />
-                                          ) : (
-                                            <ImageIcon className="w-4 h-4" />
-                                          )}
-                                        </div>
-                                      )}
-                                      {att.kind === "video" && (
-                                        <span className="absolute inset-0 bg-black/35 flex items-center justify-center">
-                                          <Play className="w-4 h-4 text-[#FFD23F] fill-current drop-shadow" />
-                                        </span>
-                                      )}
-                                    </button>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                disabled={isSendingWhatsApp}
-                                onClick={() =>
-                                  void handleSendOrderToWhatsApp(
-                                    selectedOrderForDetail,
-                                    inc
-                                  )
-                                }
-                                className="p-1 rounded border border-black bg-[#2A9D8F] hover:bg-[#238276] disabled:opacity-45 text-white cursor-pointer transition-colors"
-                                title="Enviar solo esta novedad a WhatsApp"
-                              >
-                                <Send className="w-3 h-3 text-white" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isSavingIncidencia}
-                                onClick={() =>
-                                  void handleEliminarIncidencia(selectedOrderForDetail.id, inc.id)
-                                }
-                                className="text-neutral-500 hover:text-[#E76F51] font-bold text-xs px-1 cursor-pointer shrink-0"
-                                title="Eliminar incidencia"
-                              >
-                                ✕
-                              </button>
-                            </div>
+                            )}
                           </div>
                         );
                       })}
                     </div>
+                  </div>
+
+                  {/* Observaciones */}
+                  {detailObservaciones && (
+                    <div className="text-xs bg-[#FFD23F]/20 border-2 border-black p-2.5 rounded-lg shadow-[2px_2px_0px_#000]">
+                      <p className="text-neutral-900 text-[11px] leading-relaxed font-medium break-words">
+                        <span className="font-heading font-extrabold text-black uppercase mr-1.5">
+                          Instrucciones &amp; Observaciones:
+                        </span>
+                        {formatInlineText(detailObservaciones)}
+                      </p>
+                    </div>
                   )}
+                </div>
+
+                {/* COLUMNA DERECHA: Incidencias, Fallos, Cambios o Ajustes Técnicos en Taller */}
+                <div className="border-2 border-black rounded-lg p-3 bg-[#FAF6EE] shadow-[2px_2px_0px_#000] space-y-3 min-w-0">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5">
+                      <AlertTriangle className="w-4 h-4 text-[#E76F51] shrink-0" />
+                      <span className="text-xs font-heading font-extrabold text-black uppercase">
+                        Fallo, Cambio o Ajuste Técnico de Componente
+                      </span>
+                    </div>
+                    <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-white border border-black text-neutral-800">
+                      {selectedOrderForDetail.incidenciasComponentes?.length || 0} registradas
+                    </span>
+                  </div>
+
+                  {/* Formulario compacto de registro */}
+                  <div className="space-y-2.5 bg-white border-2 border-black rounded-lg p-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-mono font-bold uppercase text-neutral-700 block">
+                          Componente afectado *
+                        </label>
+                        <CleanSelect
+                          value={incCompKey}
+                          onChange={(val) => {
+                            setIncCompKey(val || "GENERAL");
+                          }}
+                          options={[
+                            ...selectedOrderForDetail.componentes.map((c, idx) => ({
+                              value: String(idx),
+                              label: `[${c.categoria}] ${formatearNombreComponenteBasico(
+                                c.descripcion,
+                                c.categoria
+                              )}${c.sku ? ` · SKU ${c.sku}` : ""}`,
+                            })),
+                            {
+                              value: "GENERAL",
+                              label: "GENERAL / OTRO COMPONENTE DEL EQUIPO",
+                            },
+                          ]}
+                          size="sm"
+                          fullWidth
+                          dropdownWidth="w-full"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-mono font-bold uppercase text-neutral-700 block">
+                          Acción / Tipo de incidencia
+                        </label>
+                        <div className="grid grid-cols-3 gap-1">
+                          {[
+                            { id: "CAMBIO_POR_FALLO" as const, label: "Cambio x Fallo" },
+                            { id: "AJUSTE_PARA_FUNCIONAR" as const, label: "Ajuste / Fix" },
+                            { id: "FALLA_DETECTADA" as const, label: "Solo Falla" },
+                          ].map((opt) => {
+                            const active = incTipo === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => setIncTipo(opt.id)}
+                                className={`px-1.5 py-1.5 rounded border-2 border-black text-[10px] font-heading font-extrabold cursor-pointer transition-all truncate ${
+                                  active
+                                    ? opt.id === "CAMBIO_POR_FALLO"
+                                      ? "bg-[#E76F51] text-white shadow-[1px_1px_0px_#000]"
+                                      : opt.id === "AJUSTE_PARA_FUNCIONAR"
+                                      ? "bg-[#2A9D8F] text-white shadow-[1px_1px_0px_#000]"
+                                      : "bg-[#FFD23F] text-black shadow-[1px_1px_0px_#000]"
+                                    : "bg-[#FAF6EE] text-black hover:bg-neutral-100"
+                                }`}
+                                title={opt.label}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-mono font-bold uppercase text-neutral-700 block">
+                        Falla detectada o qué se tuvo que hacer para que funcione *
+                      </label>
+                      <input
+                        type="text"
+                        value={incDetalle}
+                        onChange={(e) => setIncDetalle(e.target.value.replace(/\r?\n/g, " "))}
+                        onPaste={(e) => {
+                          const items = Array.from(e.clipboardData?.items || []);
+                          const pastedFiles = items
+                            .filter((it) => it.kind === "file" && it.type.startsWith("image/"))
+                            .map((it) => it.getAsFile())
+                            .filter((f): f is File => Boolean(f));
+                          if (pastedFiles.length > 0) {
+                            e.preventDefault();
+                            void handleAttachMediaFiles(pastedFiles);
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void handleRegistrarIncidencia();
+                          }
+                        }}
+                        placeholder={
+                          incTipo === "CAMBIO_POR_FALLO"
+                            ? "Ej: GPU no daba imagen en banco, se reemplazó por otra unidad nueva"
+                            : incTipo === "AJUSTE_PARA_FUNCIONAR"
+                            ? "Ej: Se actualizó BIOS F32 para reconocer el procesador Ryzen / perfil XMP"
+                            : "Ej: Puerto HDMI sin señal en pruebas iniciales"
+                        }
+                        className="w-full px-2.5 py-1.5 text-xs bg-[#FFFDF9] border-2 border-black rounded-md font-medium text-black placeholder:text-neutral-400 focus:outline-none focus:bg-white"
+                      />
+                    </div>
+
+                    {/* Carga de Evidencia Multimedia (Fotos / Videos) */}
+                    <div className="space-y-2 pt-1 border-t border-black/15">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <input
+                            ref={mediaInputRef}
+                            type="file"
+                            accept="image/*,video/mp4,video/webm,video/quicktime"
+                            multiple
+                            className="hidden"
+                            onChange={(e) => {
+                              if (e.target.files && e.target.files.length > 0) {
+                                void handleAttachMediaFiles(e.target.files);
+                                e.target.value = "";
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            disabled={
+                              isProcessingMedia ||
+                              incPendingMedia.length >= MAX_INCIDENCIA_MEDIA_FILES
+                            }
+                            onClick={() => mediaInputRef.current?.click()}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border-2 border-black bg-[#FAF6EE] hover:bg-[#FFD23F]/40 disabled:opacity-45 text-black text-[11px] font-heading font-extrabold cursor-pointer shadow-[1px_1px_0px_#000] transition-colors"
+                          >
+                            <Paperclip className="w-3.5 h-3.5" />
+                            <span>
+                              {isProcessingMedia
+                                ? "Procesando..."
+                                : "Adjuntar Foto / Video"}
+                            </span>
+                          </button>
+                          <span className="text-[10px] font-mono text-neutral-600">
+                            Máx. {MAX_INCIDENCIA_MEDIA_FILES} archivos · Video ≤ 15 MB · Ctrl+V para capturas
+                          </span>
+                        </div>
+                      </div>
+
+                      {incPendingMedia.length > 0 && (
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {incPendingMedia.map((att) => (
+                            <div
+                              key={att.mediaId}
+                              className="relative group w-16 h-16 rounded-md border-2 border-black bg-neutral-900 overflow-hidden shadow-[1px_1px_0px_#000]"
+                              title={`${att.fileName} (${formatBytesShort(att.sizeBytes)})`}
+                            >
+                              {att.thumbDataUrl ? (
+                                <img
+                                  src={att.thumbDataUrl}
+                                  alt={att.fileName}
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <div className="w-full h-full flex flex-col items-center justify-center text-white p-1">
+                                  <Film className="w-5 h-5" />
+                                  <span className="text-[8px] font-mono font-bold mt-0.5 truncate max-w-full">
+                                    VIDEO
+                                  </span>
+                                </div>
+                              )}
+                              {att.kind === "video" && (
+                                <span className="absolute bottom-0.5 left-0.5 px-1 py-0.2 rounded bg-black/85 text-[#FFD23F] text-[8px] font-mono font-extrabold inline-flex items-center gap-0.5">
+                                  <Play className="w-2 h-2 fill-current" />
+                                  {formatBytesShort(att.sizeBytes)}
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setIncPendingMedia((prev) =>
+                                    prev.filter((p) => p.mediaId !== att.mediaId)
+                                  )
+                                }
+                                className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/85 text-white hover:bg-[#E76F51] text-[10px] font-bold flex items-center justify-center cursor-pointer"
+                                title="Quitar archivo"
+                              >
+                                ✕
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {incTipo === "CAMBIO_POR_FALLO" && (
+                      <div className="space-y-2 pt-1 border-t border-black/15">
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-mono font-bold uppercase text-neutral-700 block">
+                            Pieza / Modelo de reemplazo o detalle del cambio (opcional)
+                          </label>
+                          <input
+                            type="text"
+                            value={incReemplazo}
+                            onChange={(e) => setIncReemplazo(e.target.value.replace(/\r?\n/g, " "))}
+                            placeholder="Ej: Mismo modelo nuevo sellado / Asus Dual RTX 3050..."
+                            className="w-full px-2.5 py-1.5 text-xs bg-[#FFFDF9] border-2 border-black rounded-md font-medium text-black placeholder:text-neutral-400 focus:outline-none focus:bg-white"
+                          />
+                        </div>
+
+                        {incCompKey !== "GENERAL" && (
+                          <div className="space-y-1.5">
+                            <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-black cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={incActualizarPieza}
+                                onChange={(e) => setIncActualizarPieza(e.target.checked)}
+                                className="w-3.5 h-3.5 accent-black cursor-pointer"
+                              />
+                              <RefreshCw className="w-3 h-3 text-[#2A9D8F]" />
+                              Actualizar SKU / Serial del componente reemplazado en la orden
+                            </label>
+                            {incActualizarPieza && (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <input
+                                  type="text"
+                                  value={incNuevoSku}
+                                  onChange={(e) => setIncNuevoSku(e.target.value.replace(/\r?\n/g, ""))}
+                                  placeholder="Nuevo SKU (si cambió)"
+                                  className="w-full px-2.5 py-1 text-xs font-mono bg-[#FFFDF9] border-2 border-black rounded-md text-black placeholder:text-neutral-400"
+                                />
+                                <input
+                                  type="text"
+                                  value={incNuevoSerial}
+                                  onChange={(e) => setIncNuevoSerial(e.target.value.replace(/\r?\n/g, ""))}
+                                  placeholder="Nuevo Serial / S/N físico"
+                                  className="w-full px-2.5 py-1 text-xs font-mono bg-[#FFFDF9] border-2 border-black rounded-md text-black placeholder:text-neutral-400"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={isSavingIncidencia || !incDetalle.trim()}
+                        onClick={() => void handleRegistrarIncidencia()}
+                        className="px-3 py-1.5 bg-black hover:bg-neutral-800 disabled:opacity-45 text-[#FFD23F] text-xs font-heading font-extrabold rounded-md border-2 border-black shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer transition-all"
+                      >
+                        {isSavingIncidencia ? "Guardando..." : "+ Guardar Incidencia"}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Historial de incidencias guardadas */}
+                  {selectedOrderForDetail.incidenciasComponentes &&
+                    selectedOrderForDetail.incidenciasComponentes.length > 0 && (
+                      <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+                        {selectedOrderForDetail.incidenciasComponentes.map((inc) => {
+                          const badgeClass =
+                            inc.tipo === "CAMBIO_POR_FALLO"
+                              ? "bg-[#E76F51] text-white"
+                              : inc.tipo === "AJUSTE_PARA_FUNCIONAR"
+                              ? "bg-[#2A9D8F] text-white"
+                              : "bg-[#FFD23F] text-black";
+                          const badgeLabel =
+                            inc.tipo === "CAMBIO_POR_FALLO"
+                              ? "Cambio x Fallo"
+                              : inc.tipo === "AJUSTE_PARA_FUNCIONAR"
+                              ? "Ajuste Técnico"
+                              : "Falla Detectada";
+                          return (
+                            <div
+                              key={inc.id}
+                              className="bg-white border-2 border-black rounded-md p-2 text-xs flex items-start justify-between gap-2 shadow-[1px_1px_0px_#000]"
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span
+                                    className={`text-[9.5px] font-mono font-extrabold px-1.5 py-0.5 rounded border border-black uppercase ${badgeClass}`}
+                                  >
+                                    {badgeLabel}
+                                  </span>
+                                  <span className="font-bold text-black">
+                                    {formatearNombreComponenteBasico(
+                                      inc.descripcionComponente,
+                                      inc.categoria
+                                    )}
+                                  </span>
+                                  {inc.sku && (
+                                    <span className="text-[10px] font-mono text-neutral-600 font-semibold">
+                                      (SKU: {inc.sku})
+                                    </span>
+                                  )}
+                                  <span className="text-[10px] font-mono text-neutral-500">
+                                    · {inc.fecha}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-neutral-900 font-medium leading-snug break-words">
+                                  {formatInlineText(inc.detalle)}
+                                  {inc.reemplazo ? ` → Reemplazo: ${formatInlineText(inc.reemplazo)}` : ""}
+                                  {inc.nuevoSku ? ` · Nuevo SKU: ${inc.nuevoSku}` : ""}
+                                  {inc.nuevoSerial ? ` · Nuevo S/N: ${inc.nuevoSerial}` : ""}
+                                </p>
+                                {inc.media && inc.media.length > 0 && (
+                                  <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                                    {inc.media.map((att) => (
+                                      <button
+                                        key={att.mediaId}
+                                        type="button"
+                                        onClick={() => void handleOpenMediaViewer(att)}
+                                        className="relative w-12 h-12 rounded border border-black bg-neutral-900 overflow-hidden cursor-pointer hover:ring-2 hover:ring-[#2A9D8F] transition-all shrink-0"
+                                        title={`Ver ${att.kind === "video" ? "video" : "foto"}: ${att.fileName}`}
+                                      >
+                                        {att.thumbDataUrl ? (
+                                          <img
+                                            src={att.thumbDataUrl}
+                                            alt={att.fileName}
+                                            className="w-full h-full object-cover"
+                                          />
+                                        ) : (
+                                          <div className="w-full h-full flex items-center justify-center text-white">
+                                            {att.kind === "video" ? (
+                                              <Film className="w-4 h-4" />
+                                            ) : (
+                                              <ImageIcon className="w-4 h-4" />
+                                            )}
+                                          </div>
+                                        )}
+                                        {att.kind === "video" && (
+                                          <span className="absolute inset-0 bg-black/35 flex items-center justify-center">
+                                            <Play className="w-4 h-4 text-[#FFD23F] fill-current drop-shadow" />
+                                          </span>
+                                        )}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={isSendingWhatsApp}
+                                  onClick={() =>
+                                    void handleSendOrderToWhatsApp(
+                                      selectedOrderForDetail,
+                                      inc
+                                    )
+                                  }
+                                  className="p-1 rounded border border-black bg-[#2A9D8F] hover:bg-[#238276] disabled:opacity-45 text-white cursor-pointer transition-colors"
+                                  title="Enviar solo esta novedad a WhatsApp"
+                                >
+                                  <Send className="w-3 h-3 text-white" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isSavingIncidencia}
+                                  onClick={() =>
+                                    void handleEliminarIncidencia(selectedOrderForDetail.id, inc.id)
+                                  }
+                                  className="text-neutral-500 hover:text-[#E76F51] font-bold text-xs px-1 cursor-pointer shrink-0"
+                                  title="Eliminar incidencia"
+                                >
+                                  ✕
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                </div>
+
               </div>
 
-              {/* Botones de acción */}
-              <div className="pt-3 border-t-2 border-black flex flex-col sm:flex-row items-center justify-between gap-2">
+              {/* Pie de Acciones Horizontal */}
+              <div className="pt-2.5 border-t-2 border-black flex flex-col sm:flex-row items-center justify-between gap-2">
                 <button
                   onClick={() => setSelectedOrderForDetail(null)}
                   className="w-full sm:w-auto px-4 py-2 border-2 border-black rounded-lg text-xs font-heading font-extrabold text-black bg-[#FFFDF9] hover:bg-neutral-200 shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer transition-all"
