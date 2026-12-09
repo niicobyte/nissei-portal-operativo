@@ -2120,12 +2120,19 @@ export default function TecnicosDashboardPage() {
                     },
                   ]
                 : []),
-            ];
+            ].filter((sec) => sec.items.length > 0);
 
-            if (filteredMontajes.length === 0) {
+            if (filteredMontajes.length === 0 || sectionsToRender.length === 0) {
+              const emptyMessage =
+                estadoFilter === "EN_PROCESO"
+                  ? "No hay órdenes en cola de taller / en proceso en este momento."
+                  : estadoFilter === "LISTO_RETIRO"
+                  ? "No hay órdenes listas pendientes de retiro en este momento."
+                  : "No se encontraron órdenes con los filtros aplicados.";
+
               return (
                 <div className="border-2 border-black rounded-lg p-10 text-center bg-[#FAF6EE] text-neutral-700 font-mono text-sm shadow-[2px_2px_0px_#000] space-y-2">
-                  <p>No se encontraron órdenes con los filtros aplicados.</p>
+                  <p>{emptyMessage}</p>
                   {hasActiveFilters && (
                     <button
                       type="button"
