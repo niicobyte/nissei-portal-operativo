@@ -2256,7 +2256,7 @@ export function formatearNombreComponenteBasico(raw: string, categoria?: string)
       .trim();
 
     const cutMatch = nbModelRaw.match(
-      /\s+(?:INTEL|AMD|CORE\s+ULTRA|CORE\s+I[3579]|I[3579][-\s]+\d{3,5}|ULTRA\s+[579][-\s]+\d{3}|RYZEN\s*(?:R?[3579])?[-\s]+\d{4}|R[3579][-\s]+\d{4}|CELERON|PENTIUM|ATHLON|SNAPDRAGON|\bN\d{3,4}\b|\d+\s*(?:GB|TB)\b|\d+\s*(?:SSD|HDD)|\d+(?:\.\d+)?["″]|RTX\s*\d{4}|GTX\s*\d{3,4}|FHD|QHD|UHD|OLED|W11|WIN11|FREE\s*DOS)\b/i
+      /\s+(?:INTEL|AMD|CORE\s+ULTRA|CORE\s+I[3579]|CORE\s+[3579][-\s]+\d{3}[A-Z0-9]*|I[3579][-\s]+\d{3,5}[A-Z0-9]*|ULTRA\s+[579][-\s]+\d{3}[A-Z0-9]*|RYZEN\s*(?:AI\s*)?(?:R?[3579])?[-\s]+\d{3,4}[A-Z0-9]*|R[3579][-\s]+\d{4}[A-Z0-9]*|CELERON|PENTIUM|ATHLON|SNAPDRAGON|M[1234]\s+(?:PRO|MAX|CHIP|\d+GB)|N\d{3,4}[A-Z0-9]*|\d+\s*(?:GB|TB)[A-Z0-9]*|\d+\s*(?:SSD|HDD)|\d+(?:\.\d+)?["″]|RTX\s*\d{4}|GTX\s*\d{3,4}|FHD|QHD|UHD|OLED|W11|WIN11|FREE\s*DOS)(?=[\s/,]|$)/i
     );
     if (cutMatch && cutMatch.index !== undefined && cutMatch.index > 2) {
       nbModelRaw = nbModelRaw.slice(0, cutMatch.index).trim();
@@ -2300,6 +2300,7 @@ export function formatearNombreComponenteBasico(raw: string, categoria?: string)
       LOQ: "LOQ",
       YOGA: "Yoga",
       VICTUS: "Victus",
+      OMNIBOOK: "OmniBook",
       OMEN: "Omen",
       PAVILION: "Pavilion",
       ENVY: "Envy",

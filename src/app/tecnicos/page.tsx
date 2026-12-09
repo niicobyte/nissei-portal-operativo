@@ -265,6 +265,25 @@ function getStageBadgeInfo(order: OrdenMontajeReal): {
   return { label: "Pendiente Piezas", cls: "bg-neutral-200 text-black" };
 }
 
+function formatQueueDateDisplay(raw?: string): string {
+  const clean = String(raw || "").trim();
+  if (!clean) return "";
+  return clean.replace(/\b(\d{4})-(\d{2})-(\d{2})\b/, "$3/$2/$1");
+}
+
+function splitPromisedDateParts(raw?: string): { main: string; slot: string } {
+  const formatted = formatQueueDateDisplay(raw);
+  if (!formatted) return { main: "", slot: "" };
+  const sepIdx = formatted.indexOf("·");
+  if (sepIdx !== -1) {
+    return {
+      main: formatted.slice(0, sepIdx).trim(),
+      slot: formatted.slice(sepIdx + 1).trim(),
+    };
+  }
+  return { main: formatted, slot: "" };
+}
+
 const MAX_INCIDENCIA_MEDIA_FILES = 4;
 const MAX_INCIDENCIA_VIDEO_BYTES = 15 * 1024 * 1024;
 
@@ -1636,29 +1655,56 @@ export default function TecnicosDashboardPage() {
             const renderOrderRow = (order: OrdenMontajeReal) => {
               const stageInfo = getStageBadgeInfo(order);
               const delivered = isOrderDelivered(order);
+              const factFormatted = formatQueueDateDisplay(order.fecha_facturacion);
+              const promParts = splitPromisedDateParts(order.fecha_montaje);
+              const hasTecnico = Boolean(order.tecnico && order.tecnico !== "Sin Asignar");
+              const canalDisplay = (order.canal || "").replace(
+                /Coorporativo/gi,
+                "Corporativo"
+              );
+
               return (
                 <tr key={order.id} className="hover:bg-[#FAF6EE] transition-colors border-b border-black/10">
-                  {/* Reg. Interno & Fechas */}
-                  <td className="py-3.5 px-4 font-mono whitespace-nowrap align-top">
-                    <div className="font-extrabold text-black text-sm">
-                      Reg: {order.nro_reg}
+                  {/* Col 1: Reg. Interno & Fechas */}
+                  <td className="py-3.5 px-3 2xl:px-4 font-mono align-middle">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-extrabold text-black text-[13px] 2xl:text-sm leading-tight">
+                        Reg: {order.nro_reg}
+                      </span>
+                      {order.prioridad === "URGENTE" && (
+                        <span className="inline-block text-[9.5px] text-white bg-[#E76F51] border border-black px-1.5 py-0.5 rounded-full font-mono font-bold uppercase shadow-[1px_1px_0px_#000] leading-none">
+                          Urgente
+                        </span>
+                      )}
+                      {order.prioridad === "EXPRESS" && (
+                        <span className="inline-block text-[9.5px] text-black bg-[#FFD23F] border border-black px-1.5 py-0.5 rounded-full font-mono font-bold uppercase shadow-[1px_1px_0px_#000] leading-none">
+                          Express
+                        </span>
+                      )}
                     </div>
-                    <div className="text-[11px] text-neutral-700 font-semibold mt-0.5">
-                      Fact: {order.fecha_facturacion || "S/D"}
+                    <div className="text-[11px] text-neutral-700 font-semibold mt-1 leading-tight">
+                      Fact: {factFormatted || "S/D"}
                     </div>
-                    {order.fecha_montaje && (
-                      <div className="text-[10.5px] text-neutral-600 font-semibold">
-                        Prom: {order.fecha_montaje}
+                    {promParts.main && (
+                      <div className="mt-0.5 leading-tight">
+                        <div className="text-[10.5px] text-neutral-600 font-semibold">
+                          Prom: {promParts.main}
+                        </div>
+                        {promParts.slot && (
+                          <div className="text-[10px] text-neutral-500 font-medium leading-tight mt-0.5">
+                            {promParts.slot}
+                          </div>
+                        )}
                       </div>
                     )}
                     {order.facturasAdicionales &&
                       order.facturasAdicionales.length > 0 && (
                         <span
-                          className="inline-block mt-1 text-[10px] text-black bg-[#FAF6EE] border border-black px-2 py-0.5 rounded-md font-mono font-bold"
+                          className="inline-block mt-1 text-[10px] text-black bg-[#FAF6EE] border border-black px-1.5 py-0.5 rounded-md font-mono font-bold"
                           title={order.facturasAdicionales
                             .map(
                               (f, idx) =>
-                                `Factura #${idx + 2}: ${f.nro_reg} (${f.fecha_facturacion})`
+                                `Factura #${idx + 2}: ${f.nro_reg} (${formatQueueDateDisplay(f.fecha_facturacion)})`
                             )
                             .join(" · ")}
                         >
@@ -1668,22 +1714,14 @@ export default function TecnicosDashboardPage() {
                             .join(", ")}
                         </span>
                       )}
-                    {order.prioridad === "URGENTE" && (
-                      <span className="inline-block mt-1 ml-1 text-[10.5px] text-white bg-[#E76F51] border border-black px-2 py-0.5 rounded-full font-mono font-bold uppercase shadow-[1px_1px_0px_#000]">
-                        Urgente
-                      </span>
-                    )}
-                    {order.prioridad === "EXPRESS" && (
-                      <span className="inline-block mt-1 ml-1 text-[10.5px] text-black bg-[#FFD23F] border border-black px-2 py-0.5 rounded-full font-mono font-bold uppercase shadow-[1px_1px_0px_#000]">
-                        Express
-                      </span>
-                    )}
                   </td>
 
-                  {/* Cliente, Vendedor y Canal */}
-                  <td className="py-3.5 px-4 align-top">
-                    <div className="font-heading font-bold text-black text-sm">{order.cliente}</div>
-                    <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                  {/* Col 2: Cliente, Vendedor y Canal */}
+                  <td className="py-3.5 px-3 2xl:px-4 align-middle">
+                    <div className="font-heading font-bold text-black text-[13.5px] leading-snug">
+                      {order.cliente}
+                    </div>
+                    <div className="mt-1 flex flex-col items-start gap-1">
                       <button
                         type="button"
                         onClick={() =>
@@ -1691,47 +1729,59 @@ export default function TecnicosDashboardPage() {
                             prev === order.vendedor ? "TODOS" : order.vendedor
                           )
                         }
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FAF6EE] hover:bg-[#FFD23F] border border-black text-xs font-mono font-bold text-black shadow-[1px_1px_0px_#000] cursor-pointer transition-colors"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FAF6EE] hover:bg-[#FFD23F] border border-black text-[11px] font-mono font-bold text-black shadow-[1px_1px_0px_#000] cursor-pointer transition-colors whitespace-nowrap max-w-full"
                         title="Filtrar por este vendedor"
                       >
-                        <ShoppingBag className="w-3 h-3 text-black" />
-                        {order.vendedor}
+                        <ShoppingBag className="w-3 h-3 text-black shrink-0" />
+                        <span className="truncate">{order.vendedor}</span>
                       </button>
-                      <span className="text-xs text-neutral-700 font-mono font-semibold">
-                        {order.canal}
+                      <span className="text-[11px] text-neutral-600 font-mono font-semibold leading-tight">
+                        {canalDisplay}
                       </span>
                     </div>
                   </td>
 
-                  {/* Modalidad y Equipos */}
-                  <td className="py-3.5 px-4 whitespace-nowrap align-top">
-                    {order.tipo_servicio === "Montaje" ? (
-                      <div className="space-y-1">
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#FFD23F] text-black border border-black rounded-full font-mono text-xs font-bold shadow-[1px_1px_0px_#000]">
-                          <Cpu className="w-3.5 h-3.5 text-black" />
-                          Montaje PC
-                        </span>
-                        {order.cantidadEquipos > 1 && (
-                          <span className="block text-xs text-black font-extrabold font-mono">
-                            {order.cantidadEquipos} Equipos en lote
+                  {/* Col 3: Modalidad & Cantidad */}
+                  <td className="py-3.5 px-2.5 2xl:px-3.5 text-center align-middle">
+                    <div className="flex flex-col items-center justify-center gap-1">
+                      {order.tipo_servicio === "Montaje" ? (
+                        <>
+                          <span className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1 bg-[#FFD23F] text-black border border-black rounded-full font-mono text-[11px] 2xl:text-xs font-bold shadow-[1px_1px_0px_#000] whitespace-nowrap">
+                            <Cpu className="w-3.5 h-3.5 text-black shrink-0" />
+                            <span>Montaje PC</span>
                           </span>
-                        )}
-                      </div>
-                    ) : (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#2A9D8F] text-white border border-black rounded-full font-mono text-xs font-bold shadow-[1px_1px_0px_#000]">
-                        <Laptop className="w-3.5 h-3.5 text-white" />
-                        Expansión Notebook
-                      </span>
-                    )}
+                          {order.cantidadEquipos > 1 && (
+                            <span className="text-[11px] text-black font-extrabold font-mono whitespace-nowrap">
+                              {order.cantidadEquipos} Equipos en lote
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <span className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1 bg-[#2A9D8F] text-white border border-black rounded-full font-mono text-[11px] 2xl:text-xs font-bold shadow-[1px_1px_0px_#000] whitespace-nowrap">
+                            <Laptop className="w-3.5 h-3.5 text-white shrink-0" />
+                            <span>Expansión Notebook</span>
+                          </span>
+                          {order.cantidadEquipos > 1 && (
+                            <span className="text-[11px] text-black font-extrabold font-mono whitespace-nowrap">
+                              {order.cantidadEquipos} Equipos en lote
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </div>
                   </td>
 
-                  {/* Hardware Verificado */}
-                  <td className="py-3.5 px-4 text-neutral-800 max-w-sm align-top">
-                    <div className="line-clamp-2 text-xs sm:text-sm leading-relaxed font-medium" title={getHardwareSummary(order)}>
+                  {/* Col 4: Hardware Verificado */}
+                  <td className="py-3.5 px-3 2xl:px-4 text-neutral-900 align-middle">
+                    <div
+                      className="line-clamp-2 text-xs 2xl:text-[13.5px] leading-snug font-semibold text-neutral-900"
+                      title={getHardwareSummary(order)}
+                    >
                       {getHardwareSummary(order)}
                     </div>
                     <div className="mt-1 flex items-center gap-2 flex-wrap">
-                      <span className="text-xs text-neutral-600 font-mono font-semibold">
+                      <span className="text-[11px] text-neutral-600 font-mono font-semibold">
                         {order.componentes.length} piezas verificadas
                       </span>
                       {order.incidenciasComponentes &&
@@ -1752,76 +1802,52 @@ export default function TecnicosDashboardPage() {
                     </div>
                   </td>
 
-                  {/* Técnico Responsable */}
-                  <td className="py-3.5 px-4 whitespace-nowrap align-top">
-                    {order.tecnico && order.tecnico !== "Sin Asignar" ? (
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-[148px] shrink-0 min-w-0">
-                          <div className="font-bold text-black flex items-center gap-1.5 text-sm font-heading">
-                            <UserCheck className="w-4 h-4 text-[#2A9D8F] shrink-0" />
-                            <span className="truncate">{order.tecnico}</span>
-                          </div>
-                          <span className="text-xs text-neutral-700 font-mono font-semibold block">
-                            Técnico Asignado
-                          </span>
-                        </div>
-                        <div className="w-[158px] shrink-0">
-                          <CleanSelect
-                            value={order.tecnico}
-                            onChange={(val) => {
-                              if (val) handleAssignTecnico(order.id, val);
-                            }}
-                            options={listaTecnicos.map((t) => ({
-                              value: t,
-                              label: t,
-                            }))}
-                            size="sm"
-                            dropdownWidth="w-48"
-                            align="right"
-                            fullWidth
-                            className="w-full text-xs py-1 px-2.5"
-                          />
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-[148px] shrink-0 min-w-0">
-                          <span className="inline-block text-xs font-mono font-bold text-neutral-800 bg-[#FAF6EE] border border-black px-2 py-0.5 rounded shadow-[1px_1px_0px_#000]">
-                            Sin Asignar (Histórico)
-                          </span>
-                        </div>
-                        <div className="w-[158px] shrink-0">
-                          <CleanSelect
-                            value=""
-                            onChange={(val) => {
-                              if (val) handleAssignTecnico(order.id, val);
-                            }}
-                            placeholder="Asignar técnico..."
-                            options={listaTecnicos.map((t) => ({
-                              value: t,
-                              label: t,
-                            }))}
-                            size="sm"
-                            dropdownWidth="w-48"
-                            align="right"
-                            fullWidth
-                            className="w-full text-xs py-1 px-2.5"
-                          />
-                        </div>
-                      </div>
-                    )}
+                  {/* Col 5: Técnico Responsable */}
+                  <td className="py-3.5 px-2.5 2xl:px-3.5 text-center align-middle">
+                    <div className="w-[152px] 2xl:w-[168px] mx-auto flex flex-col items-center justify-center gap-1">
+                      <CleanSelect
+                        value={hasTecnico ? order.tecnico : ""}
+                        onChange={(val) => {
+                          if (val) handleAssignTecnico(order.id, val);
+                        }}
+                        placeholder="Asignar técnico..."
+                        icon={
+                          hasTecnico ? (
+                            <UserCheck className="w-3.5 h-3.5 text-[#2A9D8F] shrink-0" />
+                          ) : undefined
+                        }
+                        options={listaTecnicos.map((t) => ({
+                          value: t,
+                          label: t,
+                        }))}
+                        size="sm"
+                        dropdownWidth="w-48"
+                        align="right"
+                        fullWidth
+                        className="w-full text-xs py-1 px-2.5"
+                      />
+                      {hasTecnico ? (
+                        <span className="text-[10.5px] text-[#1F7A6E] font-mono font-bold leading-tight">
+                          ✓ Técnico Asignado
+                        </span>
+                      ) : (
+                        <span className="inline-block text-[10px] font-mono font-bold text-amber-800 bg-[#FAF6EE] border border-black px-1.5 py-0.5 rounded leading-none">
+                          Sin Asignar (Histórico)
+                        </span>
+                      )}
+                    </div>
                   </td>
 
-                  {/* Estado & Progreso */}
-                  <td className="py-3.5 px-4 w-44 whitespace-nowrap align-top">
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
+                  {/* Col 6: Estado & Progreso */}
+                  <td className="py-3.5 px-2.5 2xl:px-3.5 text-center align-middle">
+                    <div className="w-[130px] 2xl:w-[144px] mx-auto space-y-1.5">
+                      <div className="flex items-center justify-between gap-1.5">
                         <span
-                          className={`inline-block text-[10px] font-mono font-extrabold px-2 py-0.5 rounded-full border border-black shadow-[1px_1px_0px_#000] ${stageInfo.cls}`}
+                          className={`inline-block text-[10px] font-mono font-extrabold px-2 py-0.5 rounded-full border border-black shadow-[1px_1px_0px_#000] whitespace-nowrap ${stageInfo.cls}`}
                         >
                           {stageInfo.label}
                         </span>
-                        <span className="text-xs font-mono font-extrabold tabular-nums text-black">
+                        <span className="text-[11px] font-mono font-extrabold tabular-nums text-black">
                           {order.progreso}%
                         </span>
                       </div>
@@ -1837,7 +1863,7 @@ export default function TecnicosDashboardPage() {
                         <button
                           type="button"
                           onClick={() => handleAdvanceStage(order.id)}
-                          className="inline-flex items-center gap-1 text-[10px] font-mono font-extrabold text-black bg-[#FAF6EE] hover:bg-[#FFD23F] border border-black px-2 py-0.5 rounded cursor-pointer transition-colors"
+                          className="w-full inline-flex items-center justify-center gap-1 text-[10px] font-mono font-extrabold text-black bg-[#FAF6EE] hover:bg-[#FFD23F] border border-black px-2 py-0.5 rounded cursor-pointer transition-colors"
                           title="Avanzar orden a la siguiente etapa técnica"
                         >
                           <span>Avanzar etapa</span>
@@ -1847,12 +1873,12 @@ export default function TecnicosDashboardPage() {
                     </div>
                   </td>
 
-                  {/* Acciones */}
-                  <td className="py-3.5 px-4 text-right whitespace-nowrap align-top">
-                    <div className="inline-flex items-center justify-end gap-2">
+                  {/* Col 7: Acciones */}
+                  <td className="py-3.5 px-2.5 2xl:px-3.5 text-center align-middle">
+                    <div className="inline-flex items-center justify-center gap-1.5 2xl:gap-2">
                       <button
                         onClick={() => setSelectedOrderForDetail(order)}
-                        className="w-9 h-9 p-0 text-black bg-[#FFFDF9] hover:bg-[#FFD23F] rounded-lg transition-all inline-flex items-center justify-center shrink-0 cursor-pointer border-2 border-black shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none"
+                        className="w-8 h-8 2xl:w-9 2xl:h-9 p-0 text-black bg-[#FFFDF9] hover:bg-[#FFD23F] rounded-lg transition-all inline-flex items-center justify-center shrink-0 cursor-pointer border-2 border-black shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none"
                         title="Ver Detalle Completo"
                       >
                         <Eye className="w-4 h-4" />
@@ -1860,20 +1886,20 @@ export default function TecnicosDashboardPage() {
 
                       <button
                         onClick={() => setSelectedOrderForCert(order)}
-                        className="w-9 h-9 p-0 text-black bg-[#FFFDF9] hover:bg-[#FFD23F] rounded-lg transition-all inline-flex items-center justify-center shrink-0 cursor-pointer border-2 border-black shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none"
+                        className="w-8 h-8 2xl:w-9 2xl:h-9 p-0 text-black bg-[#FFFDF9] hover:bg-[#FFD23F] rounded-lg transition-all inline-flex items-center justify-center shrink-0 cursor-pointer border-2 border-black shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none"
                         title="Imprimir Sticker Térmico"
                       >
                         <Printer className="w-4 h-4" />
                       </button>
 
                       {delivered ? (
-                        <span className="w-[100px] h-9 px-0 inline-flex items-center justify-center shrink-0 text-center bg-neutral-200 text-black border-2 border-black rounded-lg font-mono text-xs font-bold">
+                        <span className="w-[86px] 2xl:w-[98px] h-8 2xl:h-9 px-0 inline-flex items-center justify-center shrink-0 text-center bg-neutral-200 text-black border-2 border-black rounded-lg font-mono text-[11px] 2xl:text-xs font-bold">
                           Entregado
                         </span>
                       ) : (
                         <button
                           onClick={() => handleEntregar(order.id)}
-                          className="w-[100px] h-9 px-0 inline-flex items-center justify-center shrink-0 text-center bg-[#FFD23F] hover:bg-yellow-400 text-black border-2 border-black rounded-lg font-heading font-extrabold text-xs transition-all shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer"
+                          className="w-[86px] 2xl:w-[98px] h-8 2xl:h-9 px-0 inline-flex items-center justify-center shrink-0 text-center bg-[#FFD23F] hover:bg-yellow-400 text-black border-2 border-black rounded-lg font-heading font-extrabold text-[11px] 2xl:text-xs transition-all shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer"
                         >
                           Entregar
                         </button>
@@ -1907,10 +1933,12 @@ export default function TecnicosDashboardPage() {
               return (
                 <div
                   key={cfg.key}
-                  className="border-2 border-black rounded-xl overflow-hidden shadow-[3px_3px_0px_#000] bg-white"
+                  className="border-2 border-black rounded-xl shadow-[3px_3px_0px_#000] bg-white"
                 >
                   <div
-                    className={`px-3.5 py-2.5 border-b-2 border-black flex items-center justify-between gap-2 flex-wrap ${cfg.headerBg}`}
+                    className={`px-3.5 py-2.5 ${
+                      isCollapsed ? "rounded-[10px]" : "border-b-2 border-black rounded-t-[10px]"
+                    } flex items-center justify-between gap-2 flex-wrap ${cfg.headerBg}`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div className="w-7 h-7 rounded-lg bg-white border-2 border-black flex items-center justify-center shrink-0 shadow-[1px_1px_0px_#000]">
@@ -1969,21 +1997,44 @@ export default function TecnicosDashboardPage() {
 
                   {!isCollapsed &&
                     (cfg.items.length === 0 ? (
-                      <div className="px-4 py-4 text-xs font-mono text-neutral-600 bg-[#FFFDF9] flex items-center justify-between gap-2">
+                      <div className="px-4 py-4 text-xs font-mono text-neutral-600 bg-[#FFFDF9] rounded-b-[10px] flex items-center justify-between gap-2">
                         <span>No hay órdenes en esta sección con los filtros actuales.</span>
                       </div>
                     ) : (
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left text-sm">
-                          <thead className="bg-[#FAF6EE] text-black uppercase tracking-wider border-b-2 border-black font-mono text-xs font-black select-none">
+                      <div className="overflow-x-auto xl:overflow-visible rounded-b-[10px]">
+                        <table className="w-full min-w-[1100px] xl:min-w-0 xl:table-fixed text-sm">
+                          <colgroup>
+                            <col className="w-[190px] 2xl:w-[215px]" />
+                            <col className="w-[174px] 2xl:w-[198px]" />
+                            <col className="w-[158px] 2xl:w-[176px]" />
+                            <col />
+                            <col className="w-[168px] 2xl:w-[188px]" />
+                            <col className="w-[148px] 2xl:w-[164px]" />
+                            <col className="w-[186px] 2xl:w-[206px]" />
+                          </colgroup>
+                          <thead className="bg-[#FAF6EE] text-black uppercase tracking-wider border-b-2 border-black font-mono text-[11px] 2xl:text-xs font-black select-none">
                             <tr>
-                              <th className="py-3 px-4 font-black text-black">Reg. Interno &amp; Fechas</th>
-                              <th className="py-3 px-4 font-black text-black">Cliente &amp; Canal</th>
-                              <th className="py-3 px-4 font-black text-black">Modalidad &amp; Cantidad</th>
-                              <th className="py-3 px-4 font-black text-black">Hardware Verificado</th>
-                              <th className="py-3 px-4 font-black text-black">Técnico Responsable</th>
-                              <th className="py-3 px-4 font-black text-black">Estado &amp; Progreso</th>
-                              <th className="py-3 px-4 font-black text-black text-right">ACCIONES</th>
+                              <th className="py-3 px-3 2xl:px-4 font-black text-black text-left align-middle">
+                                Reg. Interno &amp; Fechas
+                              </th>
+                              <th className="py-3 px-3 2xl:px-4 font-black text-black text-left align-middle">
+                                Cliente &amp; Canal
+                              </th>
+                              <th className="py-3 px-2.5 2xl:px-3.5 font-black text-black text-center align-middle">
+                                Modalidad &amp; Cant.
+                              </th>
+                              <th className="py-3 px-3 2xl:px-4 font-black text-black text-left align-middle">
+                                Hardware Verificado
+                              </th>
+                              <th className="py-3 px-2.5 2xl:px-3.5 font-black text-black text-center align-middle">
+                                Técnico Responsable
+                              </th>
+                              <th className="py-3 px-2.5 2xl:px-3.5 font-black text-black text-center align-middle">
+                                Estado &amp; Progreso
+                              </th>
+                              <th className="py-3 px-2.5 2xl:px-3.5 font-black text-black text-center align-middle">
+                                Acciones
+                              </th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-black/10 text-black">
