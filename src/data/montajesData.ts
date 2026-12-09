@@ -196,6 +196,7 @@ export interface FacturaAdicionalMontaje {
 
 export type TipoIncidenciaComponente =
   | "CAMBIO_POR_FALLO"
+  | "GOLPEADO_ROTO"
   | "AJUSTE_PARA_FUNCIONAR"
   | "FALLA_DETECTADA";
 
@@ -2862,6 +2863,8 @@ function formatIncidenciaComponentLine(inc: IncidenciaComponenteMontaje): string
   const tipoLabel =
     inc.tipo === "CAMBIO_POR_FALLO"
       ? "CAMBIO POR FALLO"
+      : inc.tipo === "GOLPEADO_ROTO"
+      ? "GOLPEADO / ROTO"
       : inc.tipo === "AJUSTE_PARA_FUNCIONAR"
       ? "AJUSTE TÉCNICO"
       : "FALLA DETECTADA";

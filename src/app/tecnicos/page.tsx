@@ -676,9 +676,11 @@ export default function TecnicosDashboardPage() {
         : null;
 
     let updatedComponentes: ComponenteMontaje[] | undefined;
+    const allowsReplacement =
+      incTipo === "CAMBIO_POR_FALLO" || incTipo === "GOLPEADO_ROTO";
     const nuevoSkuClean = incNuevoSku.trim();
     const nuevoSerialClean = incNuevoSerial.trim();
-    if (comp && incTipo === "CAMBIO_POR_FALLO" && incActualizarPieza && (nuevoSkuClean || nuevoSerialClean)) {
+    if (comp && allowsReplacement && incActualizarPieza && (nuevoSkuClean || nuevoSerialClean)) {
       updatedComponentes = selectedOrderForDetail.componentes.map((c, idx) =>
         idx === compIdx
           ? {
@@ -736,11 +738,11 @@ export default function TecnicosDashboardPage() {
         descripcionComponente: comp?.descripcion || "Componente general del equipo",
         tipo: incTipo,
         detalle: detalleInline,
-        ...(incTipo === "CAMBIO_POR_FALLO" && formatInlineText(incReemplazo)
+        ...(allowsReplacement && formatInlineText(incReemplazo)
           ? { reemplazo: formatInlineText(incReemplazo) }
           : {}),
-        ...(incTipo === "CAMBIO_POR_FALLO" && nuevoSkuClean ? { nuevoSku: nuevoSkuClean } : {}),
-        ...(incTipo === "CAMBIO_POR_FALLO" && nuevoSerialClean ? { nuevoSerial: nuevoSerialClean } : {}),
+        ...(allowsReplacement && nuevoSkuClean ? { nuevoSku: nuevoSkuClean } : {}),
+        ...(allowsReplacement && nuevoSerialClean ? { nuevoSerial: nuevoSerialClean } : {}),
         ...(mediaMeta && mediaMeta.length > 0 ? { media: mediaMeta } : {}),
         fecha: fechaStr,
         tecnico:
@@ -1852,7 +1854,7 @@ export default function TecnicosDashboardPage() {
 
                   {/* Formulario compacto de registro */}
                   <div className="space-y-2.5 bg-white border-2 border-black rounded-lg p-2.5">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="space-y-2.5">
                       <div className="space-y-1">
                         <label className="text-[10px] font-mono font-bold uppercase text-neutral-700 block">
                           Componente afectado *
@@ -1885,9 +1887,10 @@ export default function TecnicosDashboardPage() {
                         <label className="text-[10px] font-mono font-bold uppercase text-neutral-700 block">
                           Acción / Tipo de incidencia
                         </label>
-                        <div className="grid grid-cols-3 gap-1">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                           {[
                             { id: "CAMBIO_POR_FALLO" as const, label: "Cambio x Fallo" },
+                            { id: "GOLPEADO_ROTO" as const, label: "Golpeado / Roto" },
                             { id: "AJUSTE_PARA_FUNCIONAR" as const, label: "Ajuste / Fix" },
                             { id: "FALLA_DETECTADA" as const, label: "Solo Falla" },
                           ].map((opt) => {
@@ -1897,10 +1900,12 @@ export default function TecnicosDashboardPage() {
                                 key={opt.id}
                                 type="button"
                                 onClick={() => setIncTipo(opt.id)}
-                                className={`px-1.5 py-1.5 rounded border-2 border-black text-[10px] font-heading font-extrabold cursor-pointer transition-all truncate ${
+                                className={`px-2 py-1.5 rounded border-2 border-black text-[10.5px] font-heading font-extrabold cursor-pointer transition-all whitespace-nowrap ${
                                   active
                                     ? opt.id === "CAMBIO_POR_FALLO"
                                       ? "bg-[#E76F51] text-white shadow-[1px_1px_0px_#000]"
+                                      : opt.id === "GOLPEADO_ROTO"
+                                      ? "bg-[#9E2A2B] text-white shadow-[1px_1px_0px_#000]"
                                       : opt.id === "AJUSTE_PARA_FUNCIONAR"
                                       ? "bg-[#2A9D8F] text-white shadow-[1px_1px_0px_#000]"
                                       : "bg-[#FFD23F] text-black shadow-[1px_1px_0px_#000]"
@@ -1944,6 +1949,8 @@ export default function TecnicosDashboardPage() {
                         placeholder={
                           incTipo === "CAMBIO_POR_FALLO"
                             ? "Ej: GPU no daba imagen en banco, se reemplazó por otra unidad nueva"
+                            : incTipo === "GOLPEADO_ROTO"
+                            ? "Ej: Gabinete con abolladura en esquina / panel roto, se reemplazó unidad"
                             : incTipo === "AJUSTE_PARA_FUNCIONAR"
                             ? "Ej: Se actualizó BIOS F32 para reconocer el procesador Ryzen / perfil XMP"
                             : "Ej: Puerto HDMI sin señal en pruebas iniciales"
@@ -2037,7 +2044,7 @@ export default function TecnicosDashboardPage() {
                       )}
                     </div>
 
-                    {incTipo === "CAMBIO_POR_FALLO" && (
+                    {(incTipo === "CAMBIO_POR_FALLO" || incTipo === "GOLPEADO_ROTO") && (
                       <div className="space-y-2 pt-1 border-t border-black/15">
                         <div className="space-y-1">
                           <label className="text-[10px] font-mono font-bold uppercase text-neutral-700 block">
@@ -2107,12 +2114,16 @@ export default function TecnicosDashboardPage() {
                           const badgeClass =
                             inc.tipo === "CAMBIO_POR_FALLO"
                               ? "bg-[#E76F51] text-white"
+                              : inc.tipo === "GOLPEADO_ROTO"
+                              ? "bg-[#9E2A2B] text-white"
                               : inc.tipo === "AJUSTE_PARA_FUNCIONAR"
                               ? "bg-[#2A9D8F] text-white"
                               : "bg-[#FFD23F] text-black";
                           const badgeLabel =
                             inc.tipo === "CAMBIO_POR_FALLO"
                               ? "Cambio x Fallo"
+                              : inc.tipo === "GOLPEADO_ROTO"
+                              ? "Golpeado / Roto"
                               : inc.tipo === "AJUSTE_PARA_FUNCIONAR"
                               ? "Ajuste Técnico"
                               : "Falla Detectada";
@@ -2818,6 +2829,8 @@ export default function TecnicosDashboardPage() {
                         const tipoShort =
                           inc.tipo === "CAMBIO_POR_FALLO"
                             ? "CAMBIO"
+                            : inc.tipo === "GOLPEADO_ROTO"
+                            ? "GOLPEADO/ROTO"
                             : inc.tipo === "AJUSTE_PARA_FUNCIONAR"
                             ? "AJUSTE"
                             : "FALLA";
