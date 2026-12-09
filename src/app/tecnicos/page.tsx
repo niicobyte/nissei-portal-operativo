@@ -99,6 +99,24 @@ function formatCategoriaSticker(categoria?: string): string {
   return STICKER_CAT_LABELS[categoria] || categoria.replace(/_/g, " ");
 }
 
+const DETAIL_CAT_LABELS: Record<string, string> = {
+  PROCESADOR: "Procesador",
+  PLACA_MADRE: "Placa Madre",
+  RAM: "RAM",
+  GPU: "GPU",
+  ALMACENAMIENTO: "Almacenamiento",
+  FUENTE: "Fuente",
+  GABINETE: "Gabinete",
+  REFRIGERACION: "Refrigeración",
+  NOTEBOOK: "Notebook",
+  OTROS: "Otros",
+};
+
+function formatCategoriaDetalle(categoria?: string): string {
+  if (!categoria) return "Otros";
+  return DETAIL_CAT_LABELS[categoria] || categoria.replace(/_/g, " ");
+}
+
 function formatInlineText(value?: string | null): string {
   return (value || "").replace(/\s*\r?\n\s*/g, " ").replace(/\s{2,}/g, " ").trim();
 }
@@ -1700,57 +1718,108 @@ export default function TecnicosDashboardPage() {
                         Componentes de Hardware ({selectedOrderForDetail.componentes.length} ítems)
                       </span>
                     </div>
-                    <div className="max-h-72 lg:max-h-[420px] overflow-y-auto divide-y divide-black/10 border-2 border-black rounded-lg p-2.5 bg-[#FAF6EE] shadow-[2px_2px_0px_#000] space-y-2">
-                      {selectedOrderForDetail.componentes.map((c, i) => {
-                        const ramKit =
-                          c.categoria === "RAM"
-                            ? detectRamKitInfo(c.descripcion)
-                            : null;
-                        const nombreBasico = formatearNombreComponenteBasico(
-                          c.descripcion,
-                          c.categoria
-                        );
-                        const fullDesc = formatInlineText(c.descripcion);
-                        const showFullDesc =
-                          Boolean(fullDesc) &&
-                          fullDesc.toLowerCase() !== nombreBasico.trim().toLowerCase();
-                        const formattedSeriales = c.seriales
-                          ? c.seriales.includes("|")
-                            ? c.seriales
-                                .split(/\s*\|\s*/)
-                                .map((s, idx) => `S${idx + 1}: ${s.trim()}`)
-                                .join(" · ")
-                            : c.seriales
-                          : "";
-                        return (
-                          <div key={i} className="text-xs space-y-1 pt-2 first:pt-0.5">
-                            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-1.5">
-                              <div className="min-w-0 flex-1 break-words whitespace-normal leading-snug">
-                                <span className="inline-block text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-[#FFD23F] text-black border border-black mr-1.5 shadow-[1px_1px_0px_#000]">
-                                  {c.categoria}
+                    <div className="max-h-72 lg:max-h-[420px] overflow-y-auto divide-y divide-black/10 border-2 border-black rounded-lg p-2.5 bg-[#FAF6EE] shadow-[2px_2px_0px_#000] space-y-1.5">
+                      {(() => {
+                        const groupedMap = new Map<
+                          string,
+                          {
+                            sku: string;
+                            categoria: string;
+                            nombre: string;
+                            cantidad: number;
+                            serialesList: string[];
+                            rawDescs: string[];
+                            ramKit: ReturnType<typeof detectRamKitInfo>;
+                          }
+                        >();
+
+                        for (const c of selectedOrderForDetail.componentes) {
+                          const nombre = formatearNombreComponenteBasico(
+                            c.descripcion,
+                            c.categoria
+                          )
+                            .replace(/\s*\(\s*PC\s*\d+\s*\)\s*$/i, "")
+                            .trim();
+                          const key = `${c.sku || ""}:::${c.categoria}:::${nombre}`;
+                          const formattedSerial = c.seriales
+                            ? c.seriales.includes("|")
+                              ? c.seriales
+                                  .split(/\s*\|\s*/)
+                                  .map((s, idx) => `S${idx + 1}: ${s.trim()}`)
+                                  .join(" · ")
+                              : c.seriales.trim()
+                            : "";
+                          const existing = groupedMap.get(key);
+                          if (existing) {
+                            existing.cantidad += 1;
+                            if (formattedSerial) existing.serialesList.push(formattedSerial);
+                            if (c.descripcion) existing.rawDescs.push(formatInlineText(c.descripcion));
+                          } else {
+                            groupedMap.set(key, {
+                              sku: c.sku || "",
+                              categoria: c.categoria,
+                              nombre,
+                              cantidad: 1,
+                              serialesList: formattedSerial ? [formattedSerial] : [],
+                              rawDescs: c.descripcion ? [formatInlineText(c.descripcion)] : [],
+                              ramKit:
+                                c.categoria === "RAM"
+                                  ? detectRamKitInfo(c.descripcion)
+                                  : null,
+                            });
+                          }
+                        }
+
+                        return Array.from(groupedMap.values()).map((item, i) => {
+                          const realSerials = item.serialesList.filter(
+                            (s) => s && !/^(n\/a|s\/n|na|-+)$/i.test(s)
+                          );
+                          const serialesDisplay =
+                            realSerials.length > 0
+                              ? realSerials.join(" · ")
+                              : item.serialesList.length > 0
+                              ? "N/A"
+                              : "";
+                          const hoverTitle = item.rawDescs[0] || item.nombre;
+
+                          return (
+                            <div
+                              key={i}
+                              className="text-xs space-y-1 pt-2 first:pt-0.5"
+                              title={hoverTitle}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0 flex-1 flex items-center gap-1.5">
+                                  <span className="inline-block text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-[#FFD23F] text-black border border-black shrink-0 shadow-[1px_1px_0px_#000]">
+                                    {formatCategoriaDetalle(item.categoria)}
+                                  </span>
+                                  {item.ramKit && item.ramKit.isKit && (
+                                    <span className="inline-block text-[10px] font-mono font-black px-1.5 py-0.5 rounded bg-white text-black border border-black shrink-0 shadow-[1px_1px_0px_#000]">
+                                      {item.ramKit.label}
+                                    </span>
+                                  )}
+                                  <span className="font-bold text-black truncate">
+                                    {item.nombre}
+                                  </span>
+                                </div>
+                                <span className="shrink-0 font-mono text-[10.5px] font-extrabold text-black bg-white border border-black px-1.5 py-0.5 rounded shadow-[1px_1px_0px_#000]">
+                                  Cant: {item.cantidad}
                                 </span>
-                                {ramKit && ramKit.isKit && (
-                                  <span className="inline-block text-[10px] font-mono font-black px-1.5 py-0.2 rounded bg-white text-black border border-black mr-1.5 shadow-[1px_1px_0px_#000]">
-                                    {ramKit.label} · {ramKit.sticks} Sticks
+                              </div>
+                              <div className="flex items-center justify-between gap-3 font-mono text-[11px] text-neutral-700 font-semibold leading-snug">
+                                <span className="shrink-0">
+                                  SKU: {item.sku || "S/C"}
+                                </span>
+                                {serialesDisplay && (
+                                  <span className="ml-auto text-right min-w-0 break-all">
+                                    S/N: {serialesDisplay}
                                   </span>
                                 )}
-                                <span className="font-bold text-black">
-                                  {nombreBasico}
-                                </span>
-                              </div>
-                              <div className="font-mono text-[11px] text-neutral-700 font-semibold sm:max-w-[44%] break-words sm:text-right leading-snug">
-                                SKU: {c.sku}
-                                {formattedSeriales ? ` · S/N: ${formattedSeriales}` : ""}
                               </div>
                             </div>
-                            {showFullDesc && (
-                              <p className="text-[11px] font-mono text-neutral-700 break-words whitespace-normal leading-snug">
-                                {fullDesc}
-                              </p>
-                            )}
-                          </div>
-                        );
-                      })}
+                          );
+                        });
+                      })()}
                     </div>
                   </div>
 
