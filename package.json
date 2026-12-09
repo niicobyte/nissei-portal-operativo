@@ -12,6 +12,8 @@
     "audit:security": "node scripts/security-audit.mjs",
     "db:backup": "node scripts/backup-db.mjs",
     "db:restore": "node scripts/restore-db.mjs",
+    "portal:online": "node scripts/start-portal-tunnel.mjs",
+    "portal:rebuild": "node scripts/start-portal-tunnel.mjs --rebuild",
     "prepare": "git config core.hooksPath .githooks 2>nul || true"
   },
   "dependencies": {
