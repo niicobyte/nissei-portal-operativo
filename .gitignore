@@ -28,6 +28,10 @@ yarn-error.log*
 .env.local
 .env
 
+# database backups (contienen datos sensibles operativos)
+/backups/
+*.sql.bak
+
 # vercel
 .vercel
 

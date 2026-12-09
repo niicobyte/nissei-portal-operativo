@@ -10,6 +10,8 @@
     "build": "next build",
     "start": "next start -H 0.0.0.0",
     "audit:security": "node scripts/security-audit.mjs",
+    "db:backup": "node scripts/backup-db.mjs",
+    "db:restore": "node scripts/restore-db.mjs",
     "prepare": "git config core.hooksPath .githooks 2>nul || true"
   },
   "dependencies": {
