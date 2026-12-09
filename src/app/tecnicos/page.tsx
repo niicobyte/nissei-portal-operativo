@@ -33,6 +33,10 @@ import {
   Film,
   Paperclip,
   Play,
+  ChevronDown,
+  ChevronUp,
+  PackageCheck,
+  Clock,
 } from "lucide-react";
 import {
   getStoredMontajes,
@@ -128,6 +132,137 @@ function getRealObservaciones(observaciones?: string | null): string | null {
   if (/^(Montaje de PC|Expansión de Notebook) registrad[oa] por .+$/i.test(clean)) return null;
   if (/^Orden (Montaje|Expansion|Expansión) cargada desde archivo CSV\.?$/i.test(clean)) return null;
   return clean;
+}
+
+type EstadoQueueFilter = "TODOS" | "EN_PROCESO" | "LISTO_RETIRO" | "ENTREGADO";
+
+function parseMontajeDateScore(raw?: string): {
+  dayScore: number;
+  minuteScore: number;
+} {
+  const clean = String(raw || "").trim();
+  if (!clean) return { dayScore: 0, minuteScore: -1 };
+
+  let dayScore = 0;
+  const dmyMatch = clean.match(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/);
+  if (dmyMatch) {
+    const d = Number(dmyMatch[1]);
+    const m = Number(dmyMatch[2]);
+    const y = Number(dmyMatch[3]);
+    dayScore = y * 10000 + m * 100 + d;
+  } else {
+    const ymdMatch = clean.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/);
+    if (ymdMatch) {
+      const y = Number(ymdMatch[1]);
+      const m = Number(ymdMatch[2]);
+      const d = Number(ymdMatch[3]);
+      dayScore = y * 10000 + m * 100 + d;
+    }
+  }
+
+  let minuteScore = -1;
+  const timeMatch = clean.match(/\b(\d{1,2}):(\d{2})\b/);
+  if (timeMatch) {
+    minuteScore = Number(timeMatch[1]) * 60 + Number(timeMatch[2]);
+  }
+
+  return { dayScore, minuteScore };
+}
+
+function extractMaxRegNumber(order: OrdenMontajeReal): number {
+  const sources = [
+    order.nro_reg || "",
+    ...(order.facturasAdicionales || []).map((f) => f.nro_reg || ""),
+  ];
+  let maxNum = 0;
+  for (const src of sources) {
+    const tokens = src.match(/\d{1,3}(?:\.\d{3})+|\d{3,}/g);
+    const fallbackTokens = tokens || src.match(/\d+/g) || [];
+    for (const tok of fallbackTokens) {
+      const val = parseInt(tok.replace(/\./g, ""), 10) || 0;
+      if (val > maxNum) maxNum = val;
+    }
+  }
+  return maxNum;
+}
+
+function getOrderLatestDateScore(order: OrdenMontajeReal): {
+  dayScore: number;
+  minuteScore: number;
+} {
+  const invoiceDates = [
+    order.fecha_facturacion,
+    ...(order.facturasAdicionales || []).map((f) => f.fecha_facturacion),
+  ];
+  let best = { dayScore: 0, minuteScore: -1 };
+  for (const raw of invoiceDates) {
+    const sc = parseMontajeDateScore(raw);
+    if (
+      sc.dayScore > best.dayScore ||
+      (sc.dayScore === best.dayScore && sc.minuteScore > best.minuteScore)
+    ) {
+      best = sc;
+    }
+  }
+  if (best.dayScore > 0) return best;
+  return parseMontajeDateScore(order.fecha_montaje);
+}
+
+function compareOrdersByRecencyDesc(
+  a: OrdenMontajeReal,
+  b: OrdenMontajeReal
+): number {
+  const dateA = getOrderLatestDateScore(a);
+  const dateB = getOrderLatestDateScore(b);
+  if (dateB.dayScore !== dateA.dayScore) {
+    return dateB.dayScore - dateA.dayScore;
+  }
+  if (
+    dateA.minuteScore >= 0 &&
+    dateB.minuteScore >= 0 &&
+    dateB.minuteScore !== dateA.minuteScore
+  ) {
+    return dateB.minuteScore - dateA.minuteScore;
+  }
+  const regDiff = extractMaxRegNumber(b) - extractMaxRegNumber(a);
+  if (regDiff !== 0) return regDiff;
+  return b.id.localeCompare(a.id);
+}
+
+function isOrderDelivered(order: OrdenMontajeReal): boolean {
+  return /^entregad[oa]$/i.test((order.estado || "").trim());
+}
+
+function isOrderReadyForPickup(order: OrdenMontajeReal): boolean {
+  if (isOrderDelivered(order)) return false;
+  return (
+    order.estado === "Rev. Cerrado" ||
+    order.etapa === "LISTO_ENTREGA" ||
+    (Number(order.progreso) || 0) >= 100
+  );
+}
+
+function isOrderActivelyInProcess(order: OrdenMontajeReal): boolean {
+  return !isOrderDelivered(order) && !isOrderReadyForPickup(order);
+}
+
+function getStageBadgeInfo(order: OrdenMontajeReal): {
+  label: string;
+  cls: string;
+} {
+  if (isOrderDelivered(order)) {
+    return { label: "Entregado", cls: "bg-[#2A9D8F] text-white" };
+  }
+  if (isOrderReadyForPickup(order)) {
+    return { label: "Listo p/ Retiro", cls: "bg-[#FFD23F] text-black" };
+  }
+  if (order.etapa === "ESTRES_TERMICO") {
+    return { label: "Estrés & QA", cls: "bg-[#E9C46A] text-black" };
+  }
+  if (order.etapa === "ARMADO_MECANICO") {
+    return { label: "Armado Mecánico", cls: "bg-[#FAF6EE] text-black" };
+  }
+  return { label: "Pendiente Piezas", cls: "bg-neutral-200 text-black" };
 }
 
 const MAX_INCIDENCIA_MEDIA_FILES = 4;
@@ -296,8 +431,11 @@ export default function TecnicosDashboardPage() {
   // Filtros interactivos
   const [searchTerm, setSearchTerm] = useState("");
   const [tipoServicioFilter, setTipoServicioFilter] = useState<"TODOS" | "Montaje" | "Expansion">("TODOS");
+  const [estadoFilter, setEstadoFilter] = useState<EstadoQueueFilter>("TODOS");
   const [tecnicoFilter, setTecnicoFilter] = useState<string>("TODOS");
   const [vendedorFilter, setVendedorFilter] = useState<string>("TODOS");
+  const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
+  const [expandedHistorySections, setExpandedHistorySections] = useState<Record<string, boolean>>({});
   const [thermalSettings, setThermalSettings] = useState<ThermalPrintSettings>(DEFAULT_THERMAL_PRINT_SETTINGS);
   const [showThermalConfig, setShowThermalConfig] = useState(false);
   const [overrideStickerType, setOverrideStickerType] = useState<"auto" | "nuevo" | "finalizado">("auto");
@@ -315,6 +453,7 @@ export default function TecnicosDashboardPage() {
     const draft = loadWorkDraft<{
       searchTerm?: string;
       tipoServicioFilter?: "TODOS" | "Montaje" | "Expansion";
+      estadoFilter?: EstadoQueueFilter;
       tecnicoFilter?: string;
       vendedorFilter?: string;
       detailOrderId?: string | null;
@@ -331,6 +470,7 @@ export default function TecnicosDashboardPage() {
     if (draft) {
       if (typeof draft.searchTerm === "string") setSearchTerm(draft.searchTerm);
       if (draft.tipoServicioFilter) setTipoServicioFilter(draft.tipoServicioFilter);
+      if (draft.estadoFilter) setEstadoFilter(draft.estadoFilter);
       if (draft.tecnicoFilter) setTecnicoFilter(draft.tecnicoFilter);
       if (draft.vendedorFilter) setVendedorFilter(draft.vendedorFilter);
       if (draft.detailOrderId) {
@@ -390,6 +530,7 @@ export default function TecnicosDashboardPage() {
   const buildTecnicosDraft = () => ({
     searchTerm,
     tipoServicioFilter,
+    estadoFilter,
     tecnicoFilter,
     vendedorFilter,
     detailOrderId: selectedOrderForDetail?.id || null,
@@ -409,6 +550,7 @@ export default function TecnicosDashboardPage() {
   }, [
     searchTerm,
     tipoServicioFilter,
+    estadoFilter,
     tecnicoFilter,
     vendedorFilter,
     selectedOrderForDetail,
@@ -803,21 +945,30 @@ export default function TecnicosDashboardPage() {
     }
   };
 
-  // Resumen inteligente del hardware
+  // Resumen inteligente y limpio del hardware
   const getHardwareSummary = (m: OrdenMontajeReal) => {
     if (m.tipo_servicio === "Expansion") {
-      const nb = m.componentes.find((c) => c.categoria === "NOTEBOOK")?.descripcion || "Notebook";
-      const ram = m.componentes.find((c) => c.categoria === "RAM")?.descripcion || "";
-      const ssd = m.componentes.find((c) => c.categoria === "ALMACENAMIENTO")?.descripcion || "";
-      const upgrade = [ram, ssd].filter(Boolean).join(" + ");
-      return `${nb} → Expansión: ${upgrade || "Hardware adicional"}`;
+      const nbComp = m.componentes.find((c) => c.categoria === "NOTEBOOK");
+      const nb = nbComp
+        ? formatearNombreComponenteBasico(nbComp.descripcion, nbComp.categoria)
+        : "Notebook";
+      const upgrades = m.componentes
+        .filter((c) => c.categoria === "RAM" || c.categoria === "ALMACENAMIENTO")
+        .map((c) => formatearNombreComponenteBasico(c.descripcion, c.categoria))
+        .filter(Boolean);
+      return `${nb} → Expansión: ${upgrades.join(" + ") || "Hardware adicional"}`;
     }
 
-    const cpu = m.componentes.find((c) => c.categoria === "PROCESADOR")?.descripcion || "";
-    const gpu = m.componentes.find((c) => c.categoria === "GPU")?.descripcion || "";
-    const mb = m.componentes.find((c) => c.categoria === "PLACA_MADRE")?.descripcion || "";
-    const gab = m.componentes.find((c) => c.categoria === "GABINETE")?.descripcion || "";
-    const parts = [cpu, gpu, mb, gab].filter(Boolean);
+    const pickClean = (cat: ComponenteMontaje["categoria"]) => {
+      const found = m.componentes.find((c) => c.categoria === cat);
+      return found ? formatearNombreComponenteBasico(found.descripcion, found.categoria) : "";
+    };
+    const parts = [
+      pickClean("PROCESADOR"),
+      pickClean("GPU"),
+      pickClean("PLACA_MADRE"),
+      pickClean("GABINETE"),
+    ].filter(Boolean);
     return parts.length > 0 ? parts.join(" · ") : m.observaciones;
   };
 
@@ -925,8 +1076,8 @@ export default function TecnicosDashboardPage() {
     ...listaVendedores.map((v) => ({ value: v, label: v })),
   ], [listaVendedores]);
 
-  // Filtrado de órdenes y ordenamiento por REG. INTERNO (más recientes primero)
-  const filteredMontajes = useMemo(() => {
+  // Filtrado base (buscador, servicio, técnico, vendedor) ordenado por más recientes primero
+  const preEstadoFiltered = useMemo(() => {
     const filtered = montajes.filter((m) => {
       const matchSearch =
         !searchTerm ||
@@ -955,15 +1106,81 @@ export default function TecnicosDashboardPage() {
       return matchSearch && matchTipo && matchTecnico && matchVendedor;
     });
 
-    // Ordenar por REG. INTERNO de más reciente (mayor número) a más antiguo
-    return [...filtered].sort((a, b) => {
-      const regA =
-        parseInt((a.nro_reg || "0").split("+")[0].replace(/\D/g, ""), 10) || 0;
-      const regB =
-        parseInt((b.nro_reg || "0").split("+")[0].replace(/\D/g, ""), 10) || 0;
-      return regB - regA;
-    });
+    return [...filtered].sort(compareOrdersByRecencyDesc);
   }, [montajes, searchTerm, tipoServicioFilter, tecnicoFilter, vendedorFilter]);
+
+  const estadoCounts = useMemo(() => {
+    let enProceso = 0;
+    let listoRetiro = 0;
+    let entregado = 0;
+    for (const m of preEstadoFiltered) {
+      if (isOrderDelivered(m)) entregado++;
+      else if (isOrderReadyForPickup(m)) listoRetiro++;
+      else enProceso++;
+    }
+    return {
+      todos: preEstadoFiltered.length,
+      enProceso,
+      listoRetiro,
+      entregado,
+    };
+  }, [preEstadoFiltered]);
+
+  const filteredMontajes = useMemo(() => {
+    if (estadoFilter === "TODOS") return preEstadoFiltered;
+    if (estadoFilter === "EN_PROCESO") return preEstadoFiltered.filter(isOrderActivelyInProcess);
+    if (estadoFilter === "LISTO_RETIRO") return preEstadoFiltered.filter(isOrderReadyForPickup);
+    return preEstadoFiltered.filter(isOrderDelivered);
+  }, [preEstadoFiltered, estadoFilter]);
+
+  const classifiedSections = useMemo(() => {
+    const montajesActivos: OrdenMontajeReal[] = [];
+    const expansionesActivas: OrdenMontajeReal[] = [];
+    const montajesEntregados: OrdenMontajeReal[] = [];
+    const expansionesEntregadas: OrdenMontajeReal[] = [];
+
+    for (const m of filteredMontajes) {
+      const delivered = isOrderDelivered(m);
+      if (m.tipo_servicio === "Expansion") {
+        if (delivered) expansionesEntregadas.push(m);
+        else expansionesActivas.push(m);
+      } else {
+        if (delivered) montajesEntregados.push(m);
+        else montajesActivos.push(m);
+      }
+    }
+
+    return {
+      montajesActivos,
+      expansionesActivas,
+      montajesEntregados,
+      expansionesEntregadas,
+    };
+  }, [filteredMontajes]);
+
+  const hasActiveFilters = Boolean(
+    searchTerm ||
+      tipoServicioFilter !== "TODOS" ||
+      estadoFilter !== "TODOS" ||
+      tecnicoFilter !== "TODOS" ||
+      vendedorFilter !== "TODOS"
+  );
+
+  const handleClearFilters = () => {
+    setSearchTerm("");
+    setTipoServicioFilter("TODOS");
+    setEstadoFilter("TODOS");
+    setTecnicoFilter("TODOS");
+    setVendedorFilter("TODOS");
+  };
+
+  const toggleSectionCollapse = (key: string) => {
+    setCollapsedSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const toggleHistoryExpand = (key: string) => {
+    setExpandedHistorySections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   const updateThermalSetting = <K extends keyof ThermalPrintSettings>(
     key: K,
@@ -1119,8 +1336,21 @@ export default function TecnicosDashboardPage() {
             <div className="space-y-3">
               {metrics.rankingVendedores.slice(0, 6).map((v) => {
                 const pct = Math.round((v.ordenes / (metrics.totalOrdenes || 1)) * 100);
+                const isSelectedVendor = vendedorFilter === v.nombre;
                 return (
-                  <div key={v.nombre} className="space-y-1.5 p-2.5 rounded-lg bg-[#FAF6EE] border-2 border-black shadow-[2px_2px_0px_#000]">
+                  <button
+                    key={v.nombre}
+                    type="button"
+                    onClick={() =>
+                      setVendedorFilter((prev) => (prev === v.nombre ? "TODOS" : v.nombre))
+                    }
+                    className={`w-full text-left space-y-1.5 p-2.5 rounded-lg border-2 border-black shadow-[2px_2px_0px_#000] transition-colors cursor-pointer ${
+                      isSelectedVendor
+                        ? "bg-[#FFD23F]/30 ring-2 ring-black"
+                        : "bg-[#FAF6EE] hover:bg-[#FFD23F]/15"
+                    }`}
+                    title="Clic para filtrar por este vendedor"
+                  >
                     <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
                       <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap min-w-0">
                         <strong className="text-black font-heading font-bold">{v.nombre}</strong>
@@ -1139,7 +1369,7 @@ export default function TecnicosDashboardPage() {
                         style={{ width: `${Math.max(pct, 6)}%` }}
                       />
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -1242,28 +1472,40 @@ export default function TecnicosDashboardPage() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            {metrics.cargaPorTecnico.map((t) => (
-              <div
-                key={t.nombre}
-                className="p-3.5 rounded-lg border-2 border-black bg-[#FAF6EE] space-y-1.5 hover:bg-[#FFD23F]/20 shadow-[2px_2px_0px_#000] transition-colors min-w-0"
-              >
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <strong className="text-xs font-heading font-extrabold text-black">
-                    {t.nombre}
-                  </strong>
-                  <span className={`text-xs font-mono font-bold px-2 py-0.5 rounded-full tabular-nums border border-black shadow-[1px_1px_0px_#000] whitespace-nowrap ${
-                    t.total > 0
-                      ? "bg-[#2A9D8F] text-white"
-                      : "bg-neutral-200 text-black"
-                  }`}>
-                    {t.total} órdenes asignadas
-                  </span>
-                </div>
-                <div className="text-[11px] text-neutral-700 font-mono font-semibold">
-                  {t.montajes} Montajes PC · {t.expansiones} Expansiones
-                </div>
-              </div>
-            ))}
+            {metrics.cargaPorTecnico.map((t) => {
+              const isSelectedTech = tecnicoFilter === t.nombre;
+              return (
+                <button
+                  key={t.nombre}
+                  type="button"
+                  onClick={() =>
+                    setTecnicoFilter((prev) => (prev === t.nombre ? "TODOS" : t.nombre))
+                  }
+                  className={`text-left p-3.5 rounded-lg border-2 border-black space-y-1.5 shadow-[2px_2px_0px_#000] transition-colors min-w-0 cursor-pointer ${
+                    isSelectedTech
+                      ? "bg-[#FFD23F]/30 ring-2 ring-black"
+                      : "bg-[#FAF6EE] hover:bg-[#FFD23F]/20"
+                  }`}
+                  title="Clic para filtrar por este técnico"
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <strong className="text-xs font-heading font-extrabold text-black">
+                      {t.nombre}
+                    </strong>
+                    <span className={`text-xs font-mono font-bold px-2 py-0.5 rounded-full tabular-nums border border-black shadow-[1px_1px_0px_#000] whitespace-nowrap ${
+                      t.total > 0
+                        ? "bg-[#2A9D8F] text-white"
+                        : "bg-neutral-200 text-black"
+                    }`}>
+                      {t.total} órdenes asignadas
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-neutral-700 font-mono font-semibold">
+                    {t.montajes} Montajes PC · {t.expansiones} Expansiones
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </section>
 
@@ -1345,245 +1587,513 @@ export default function TecnicosDashboardPage() {
 
           </div>
 
-          {/* Tabla de Resultados */}
-          <div className="overflow-x-auto border-2 border-black rounded-lg shadow-[2px_2px_0px_#000]">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-[#FAF6EE] text-black uppercase tracking-wider border-b-2 border-black font-mono text-xs font-black select-none">
-                <tr>
-                  <th className="py-3.5 px-4 font-black text-black">Reg. Interno</th>
-                  <th className="py-3.5 px-4 font-black text-black">Cliente &amp; Canal</th>
-                  <th className="py-3.5 px-4 font-black text-black">Modalidad &amp; Cantidad</th>
-                  <th className="py-3.5 px-4 font-black text-black">Hardware Verificado</th>
-                  <th className="py-3.5 px-4 font-black text-black">Técnico Responsable</th>
-                  <th className="py-3.5 px-4 font-black text-black">Progreso</th>
-                  <th className="py-3.5 px-4 font-black text-black text-right">ACCIONES</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-black/10 text-black">
-                {filteredMontajes.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="text-center py-10 text-neutral-600 font-mono text-sm">
-                      No se encontraron órdenes con los filtros aplicados.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredMontajes.map((order) => (
-                    <tr key={order.id} className="hover:bg-[#FAF6EE] transition-colors border-b border-black/10">
-                      
-                      {/* Nro. Registro / Interno */}
-                      <td className="py-4 px-4 font-mono whitespace-nowrap">
-                        <div className="font-extrabold text-black text-sm">
-                          Reg: {order.nro_reg}
-                        </div>
-                        {order.facturasAdicionales &&
-                          order.facturasAdicionales.length > 0 && (
-                            <span
-                              className="inline-block mt-1 text-[10px] text-black bg-[#FAF6EE] border border-black px-2 py-0.5 rounded-md font-mono font-bold"
-                              title={order.facturasAdicionales
-                                .map(
-                                  (f, idx) =>
-                                    `Factura #${idx + 2}: ${f.nro_reg} (${f.fecha_facturacion})`
-                                )
-                                .join(" · ")}
-                            >
-                              +{order.facturasAdicionales.length} Fact.:{" "}
-                              {order.facturasAdicionales
-                                .map((f) => f.nro_reg)
-                                .join(", ")}
-                            </span>
-                          )}
-                        {order.prioridad === "URGENTE" && (
-                          <span className="inline-block mt-1 text-xs text-white bg-[#E76F51] border border-black px-2 py-0.5 rounded-full font-mono font-bold uppercase shadow-[1px_1px_0px_#000]">
-                            Urgente
-                          </span>
-                        )}
-                        {order.prioridad === "EXPRESS" && (
-                          <span className="inline-block mt-1 text-xs text-black bg-[#FFD23F] border border-black px-2 py-0.5 rounded-full font-mono font-bold uppercase shadow-[1px_1px_0px_#000]">
-                            Express
-                          </span>
-                        )}
-                      </td>
+          {/* Barra de Clasificación por Estado + Resumen en Vivo */}
+          <div className="flex items-center justify-between gap-2 flex-wrap bg-[#FAF6EE] border-2 border-black rounded-lg p-2.5 shadow-[2px_2px_0px_#000]">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {[
+                { id: "TODOS" as const, label: `Todos (${estadoCounts.todos})`, activeCls: "bg-black text-[#FFD23F]" },
+                { id: "EN_PROCESO" as const, label: `En Proceso (${estadoCounts.enProceso})`, activeCls: "bg-[#E76F51] text-white" },
+                { id: "LISTO_RETIRO" as const, label: `Listos p/ Retiro (${estadoCounts.listoRetiro})`, activeCls: "bg-[#FFD23F] text-black" },
+                { id: "ENTREGADO" as const, label: `Ya Entregados (${estadoCounts.entregado})`, activeCls: "bg-[#2A9D8F] text-white" },
+              ].map((pill) => {
+                const isActive = estadoFilter === pill.id;
+                return (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => setEstadoFilter(pill.id)}
+                    className={`px-3 py-1.5 rounded-lg border-2 border-black text-xs font-heading font-extrabold cursor-pointer transition-all ${
+                      isActive
+                        ? `${pill.activeCls} shadow-[2px_2px_0px_#000]`
+                        : "bg-white text-black hover:bg-neutral-100"
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                );
+              })}
+            </div>
 
-                      {/* Cliente, Vendedor y Canal */}
-                      <td className="py-4 px-4">
-                        <div className="font-heading font-bold text-black text-sm">{order.cliente}</div>
-                        <div className="flex items-center gap-2 mt-1 flex-wrap">
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FAF6EE] border border-black text-xs font-mono font-bold text-black shadow-[1px_1px_0px_#000]">
-                            <ShoppingBag className="w-3 h-3 text-black" />
-                            {order.vendedor}
-                          </span>
-                          <span className="text-xs text-neutral-700 font-mono font-semibold">
-                            {order.canal}
-                          </span>
-                        </div>
-                      </td>
-
-                      {/* Modalidad y Equipos */}
-                      <td className="py-4 px-4 whitespace-nowrap">
-                        {order.tipo_servicio === "Montaje" ? (
-                          <div className="space-y-1">
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#FFD23F] text-black border border-black rounded-full font-mono text-xs font-bold shadow-[1px_1px_0px_#000]">
-                              <Cpu className="w-3.5 h-3.5 text-black" />
-                              Montaje PC
-                            </span>
-                            {order.cantidadEquipos > 1 && (
-                              <span className="block text-xs text-black font-extrabold font-mono">
-                                2 Equipos en lote
-                              </span>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#2A9D8F] text-white border border-black rounded-full font-mono text-xs font-bold shadow-[1px_1px_0px_#000]">
-                            <Laptop className="w-3.5 h-3.5 text-white" />
-                            Expansión Notebook
-                          </span>
-                        )}
-                      </td>
-
-                      {/* Hardware Verificado */}
-                      <td className="py-4 px-4 text-neutral-800 max-w-sm">
-                        <div className="line-clamp-2 text-xs sm:text-sm leading-relaxed font-medium" title={getHardwareSummary(order)}>
-                          {getHardwareSummary(order)}
-                        </div>
-                        <div className="mt-1 flex items-center gap-2 flex-wrap">
-                          <span className="text-xs text-neutral-600 font-mono font-semibold">
-                            {order.componentes.length} piezas verificadas
-                          </span>
-                          {order.incidenciasComponentes &&
-                            order.incidenciasComponentes.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => setSelectedOrderForDetail(order)}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#E76F51]/15 border border-[#E76F51] text-[#9E2A15] text-[10px] font-mono font-bold hover:bg-[#E76F51]/25 cursor-pointer transition-colors"
-                                title="Ver fallas, cambios o ajustes registrados en taller"
-                              >
-                                <AlertTriangle className="w-3 h-3" />
-                                {order.incidenciasComponentes.length}{" "}
-                                {order.incidenciasComponentes.length === 1
-                                  ? "incidencia"
-                                  : "incidencias"}
-                              </button>
-                            )}
-                        </div>
-                      </td>
-
-                      {/* Técnico Responsable */}
-                      <td className="py-4 px-4 whitespace-nowrap">
-                        {order.tecnico && order.tecnico !== "Sin Asignar" ? (
-                          <div className="flex items-center gap-3">
-                            <div className="w-[160px] shrink-0 min-w-0">
-                              <div className="font-bold text-black flex items-center gap-1.5 text-sm font-heading">
-                                <UserCheck className="w-4 h-4 text-[#2A9D8F] shrink-0" />
-                                <span className="truncate">{order.tecnico}</span>
-                              </div>
-                              <span className="text-xs text-neutral-700 font-mono font-semibold block">
-                                Técnico Asignado
-                              </span>
-                            </div>
-                            <div className="w-[168px] shrink-0">
-                              <CleanSelect
-                                value={order.tecnico}
-                                onChange={(val) => {
-                                  if (val) handleAssignTecnico(order.id, val);
-                                }}
-                                options={listaTecnicos.map((t) => ({
-                                  value: t,
-                                  label: t,
-                                }))}
-                                size="sm"
-                                dropdownWidth="w-48"
-                                align="right"
-                                fullWidth
-                                className="w-full text-xs py-1 px-2.5"
-                              />
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="flex items-center gap-3">
-                            <div className="w-[160px] shrink-0 min-w-0">
-                              <span className="inline-block text-xs font-mono font-bold text-neutral-800 bg-[#FAF6EE] border border-black px-2 py-0.5 rounded shadow-[1px_1px_0px_#000]">
-                                Sin Asignar (Histórico)
-                              </span>
-                            </div>
-                            <div className="w-[168px] shrink-0">
-                              <CleanSelect
-                                value=""
-                                onChange={(val) => {
-                                  if (val) handleAssignTecnico(order.id, val);
-                                }}
-                                placeholder="Asignar técnico..."
-                                options={listaTecnicos.map((t) => ({
-                                  value: t,
-                                  label: t,
-                                }))}
-                                size="sm"
-                                dropdownWidth="w-48"
-                                align="right"
-                                fullWidth
-                                className="w-full text-xs py-1 px-2.5"
-                              />
-                            </div>
-                          </div>
-                        )}
-                      </td>
-
-                      {/* Progreso */}
-                      <td className="py-4 px-4 w-36 whitespace-nowrap">
-                        <div className="w-28">
-                          <div className="flex items-center justify-between text-xs font-mono font-extrabold mb-1.5 tabular-nums text-black">
-                            <span>{order.progreso}%</span>
-                          </div>
-                          <div className="w-full bg-[#FAF6EE] border-2 border-black rounded-full h-2.5 overflow-hidden shadow-[1px_1px_0px_#000]">
-                            <div
-                              className={`h-full rounded-full transition-all ${
-                                order.progreso === 100 ? "bg-[#2A9D8F]" : "bg-black"
-                              }`}
-                              style={{ width: `${order.progreso}%` }}
-                            />
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* Acciones */}
-                      <td className="py-4 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center justify-end gap-2">
-                          <button
-                            onClick={() => setSelectedOrderForDetail(order)}
-                            className="w-9 h-9 p-0 text-black bg-[#FFFDF9] hover:bg-[#FFD23F] rounded-lg transition-all inline-flex items-center justify-center shrink-0 cursor-pointer border-2 border-black shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none"
-                            title="Ver Detalle Completo"
-                          >
-                            <Eye className="w-4 h-4" />
-                          </button>
-                          
-                          <button
-                            onClick={() => setSelectedOrderForCert(order)}
-                            className="w-9 h-9 p-0 text-black bg-[#FFFDF9] hover:bg-[#FFD23F] rounded-lg transition-all inline-flex items-center justify-center shrink-0 cursor-pointer border-2 border-black shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none"
-                            title="Imprimir Sticker Térmico"
-                          >
-                            <Printer className="w-4 h-4" />
-                          </button>
-
-                          {order.estado.toLowerCase() === "entregado" || order.estado.toLowerCase() === "entregada" ? (
-                            <span className="w-[100px] h-9 px-0 inline-flex items-center justify-center shrink-0 text-center bg-neutral-200 text-black border-2 border-black rounded-lg font-mono text-xs font-bold">
-                              Entregado
-                            </span>
-                          ) : (
-                            <button
-                              onClick={() => handleEntregar(order.id)}
-                              className="w-[100px] h-9 px-0 inline-flex items-center justify-center shrink-0 text-center bg-[#FFD23F] hover:bg-yellow-400 text-black border-2 border-black rounded-lg font-heading font-extrabold text-xs transition-all shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer"
-                            >
-                              Entregar
-                            </button>
-                          )}
-                        </div>
-                      </td>
-
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+            <div className="flex items-center gap-2 flex-wrap text-xs font-mono">
+              <span className="text-neutral-700 font-bold">
+                Ordenado: más recientes primero
+              </span>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={handleClearFilters}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border-2 border-black bg-white hover:bg-[#E76F51] hover:text-white text-black font-heading font-extrabold cursor-pointer shadow-[1px_1px_0px_#000] transition-colors"
+                >
+                  <X className="w-3 h-3" />
+                  Limpiar filtros
+                </button>
+              )}
+            </div>
           </div>
+
+          {/* Secciones Clasificadas: En Proceso vs Ya Entregados · Montajes vs Expansiones */}
+          {(() => {
+            const renderOrderRow = (order: OrdenMontajeReal) => {
+              const stageInfo = getStageBadgeInfo(order);
+              const delivered = isOrderDelivered(order);
+              return (
+                <tr key={order.id} className="hover:bg-[#FAF6EE] transition-colors border-b border-black/10">
+                  {/* Reg. Interno & Fechas */}
+                  <td className="py-3.5 px-4 font-mono whitespace-nowrap align-top">
+                    <div className="font-extrabold text-black text-sm">
+                      Reg: {order.nro_reg}
+                    </div>
+                    <div className="text-[11px] text-neutral-700 font-semibold mt-0.5">
+                      Fact: {order.fecha_facturacion || "S/D"}
+                    </div>
+                    {order.fecha_montaje && (
+                      <div className="text-[10.5px] text-neutral-600 font-semibold">
+                        Prom: {order.fecha_montaje}
+                      </div>
+                    )}
+                    {order.facturasAdicionales &&
+                      order.facturasAdicionales.length > 0 && (
+                        <span
+                          className="inline-block mt-1 text-[10px] text-black bg-[#FAF6EE] border border-black px-2 py-0.5 rounded-md font-mono font-bold"
+                          title={order.facturasAdicionales
+                            .map(
+                              (f, idx) =>
+                                `Factura #${idx + 2}: ${f.nro_reg} (${f.fecha_facturacion})`
+                            )
+                            .join(" · ")}
+                        >
+                          +{order.facturasAdicionales.length} Fact.:{" "}
+                          {order.facturasAdicionales
+                            .map((f) => f.nro_reg)
+                            .join(", ")}
+                        </span>
+                      )}
+                    {order.prioridad === "URGENTE" && (
+                      <span className="inline-block mt-1 ml-1 text-[10.5px] text-white bg-[#E76F51] border border-black px-2 py-0.5 rounded-full font-mono font-bold uppercase shadow-[1px_1px_0px_#000]">
+                        Urgente
+                      </span>
+                    )}
+                    {order.prioridad === "EXPRESS" && (
+                      <span className="inline-block mt-1 ml-1 text-[10.5px] text-black bg-[#FFD23F] border border-black px-2 py-0.5 rounded-full font-mono font-bold uppercase shadow-[1px_1px_0px_#000]">
+                        Express
+                      </span>
+                    )}
+                  </td>
+
+                  {/* Cliente, Vendedor y Canal */}
+                  <td className="py-3.5 px-4 align-top">
+                    <div className="font-heading font-bold text-black text-sm">{order.cliente}</div>
+                    <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setVendedorFilter((prev) =>
+                            prev === order.vendedor ? "TODOS" : order.vendedor
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FAF6EE] hover:bg-[#FFD23F] border border-black text-xs font-mono font-bold text-black shadow-[1px_1px_0px_#000] cursor-pointer transition-colors"
+                        title="Filtrar por este vendedor"
+                      >
+                        <ShoppingBag className="w-3 h-3 text-black" />
+                        {order.vendedor}
+                      </button>
+                      <span className="text-xs text-neutral-700 font-mono font-semibold">
+                        {order.canal}
+                      </span>
+                    </div>
+                  </td>
+
+                  {/* Modalidad y Equipos */}
+                  <td className="py-3.5 px-4 whitespace-nowrap align-top">
+                    {order.tipo_servicio === "Montaje" ? (
+                      <div className="space-y-1">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#FFD23F] text-black border border-black rounded-full font-mono text-xs font-bold shadow-[1px_1px_0px_#000]">
+                          <Cpu className="w-3.5 h-3.5 text-black" />
+                          Montaje PC
+                        </span>
+                        {order.cantidadEquipos > 1 && (
+                          <span className="block text-xs text-black font-extrabold font-mono">
+                            {order.cantidadEquipos} Equipos en lote
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#2A9D8F] text-white border border-black rounded-full font-mono text-xs font-bold shadow-[1px_1px_0px_#000]">
+                        <Laptop className="w-3.5 h-3.5 text-white" />
+                        Expansión Notebook
+                      </span>
+                    )}
+                  </td>
+
+                  {/* Hardware Verificado */}
+                  <td className="py-3.5 px-4 text-neutral-800 max-w-sm align-top">
+                    <div className="line-clamp-2 text-xs sm:text-sm leading-relaxed font-medium" title={getHardwareSummary(order)}>
+                      {getHardwareSummary(order)}
+                    </div>
+                    <div className="mt-1 flex items-center gap-2 flex-wrap">
+                      <span className="text-xs text-neutral-600 font-mono font-semibold">
+                        {order.componentes.length} piezas verificadas
+                      </span>
+                      {order.incidenciasComponentes &&
+                        order.incidenciasComponentes.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedOrderForDetail(order)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#E76F51]/15 border border-[#E76F51] text-[#9E2A15] text-[10px] font-mono font-bold hover:bg-[#E76F51]/25 cursor-pointer transition-colors"
+                            title="Ver fallas, cambios o ajustes registrados en taller"
+                          >
+                            <AlertTriangle className="w-3 h-3" />
+                            {order.incidenciasComponentes.length}{" "}
+                            {order.incidenciasComponentes.length === 1
+                              ? "incidencia"
+                              : "incidencias"}
+                          </button>
+                        )}
+                    </div>
+                  </td>
+
+                  {/* Técnico Responsable */}
+                  <td className="py-3.5 px-4 whitespace-nowrap align-top">
+                    {order.tecnico && order.tecnico !== "Sin Asignar" ? (
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-[148px] shrink-0 min-w-0">
+                          <div className="font-bold text-black flex items-center gap-1.5 text-sm font-heading">
+                            <UserCheck className="w-4 h-4 text-[#2A9D8F] shrink-0" />
+                            <span className="truncate">{order.tecnico}</span>
+                          </div>
+                          <span className="text-xs text-neutral-700 font-mono font-semibold block">
+                            Técnico Asignado
+                          </span>
+                        </div>
+                        <div className="w-[158px] shrink-0">
+                          <CleanSelect
+                            value={order.tecnico}
+                            onChange={(val) => {
+                              if (val) handleAssignTecnico(order.id, val);
+                            }}
+                            options={listaTecnicos.map((t) => ({
+                              value: t,
+                              label: t,
+                            }))}
+                            size="sm"
+                            dropdownWidth="w-48"
+                            align="right"
+                            fullWidth
+                            className="w-full text-xs py-1 px-2.5"
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-[148px] shrink-0 min-w-0">
+                          <span className="inline-block text-xs font-mono font-bold text-neutral-800 bg-[#FAF6EE] border border-black px-2 py-0.5 rounded shadow-[1px_1px_0px_#000]">
+                            Sin Asignar (Histórico)
+                          </span>
+                        </div>
+                        <div className="w-[158px] shrink-0">
+                          <CleanSelect
+                            value=""
+                            onChange={(val) => {
+                              if (val) handleAssignTecnico(order.id, val);
+                            }}
+                            placeholder="Asignar técnico..."
+                            options={listaTecnicos.map((t) => ({
+                              value: t,
+                              label: t,
+                            }))}
+                            size="sm"
+                            dropdownWidth="w-48"
+                            align="right"
+                            fullWidth
+                            className="w-full text-xs py-1 px-2.5"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </td>
+
+                  {/* Estado & Progreso */}
+                  <td className="py-3.5 px-4 w-44 whitespace-nowrap align-top">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={`inline-block text-[10px] font-mono font-extrabold px-2 py-0.5 rounded-full border border-black shadow-[1px_1px_0px_#000] ${stageInfo.cls}`}
+                        >
+                          {stageInfo.label}
+                        </span>
+                        <span className="text-xs font-mono font-extrabold tabular-nums text-black">
+                          {order.progreso}%
+                        </span>
+                      </div>
+                      <div className="w-full bg-[#FAF6EE] border-2 border-black rounded-full h-2 overflow-hidden shadow-[1px_1px_0px_#000]">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            order.progreso === 100 ? "bg-[#2A9D8F]" : "bg-black"
+                          }`}
+                          style={{ width: `${order.progreso}%` }}
+                        />
+                      </div>
+                      {!delivered && !isOrderReadyForPickup(order) && (
+                        <button
+                          type="button"
+                          onClick={() => handleAdvanceStage(order.id)}
+                          className="inline-flex items-center gap-1 text-[10px] font-mono font-extrabold text-black bg-[#FAF6EE] hover:bg-[#FFD23F] border border-black px-2 py-0.5 rounded cursor-pointer transition-colors"
+                          title="Avanzar orden a la siguiente etapa técnica"
+                        >
+                          <span>Avanzar etapa</span>
+                          <ArrowRight className="w-2.5 h-2.5" />
+                        </button>
+                      )}
+                    </div>
+                  </td>
+
+                  {/* Acciones */}
+                  <td className="py-3.5 px-4 text-right whitespace-nowrap align-top">
+                    <div className="inline-flex items-center justify-end gap-2">
+                      <button
+                        onClick={() => setSelectedOrderForDetail(order)}
+                        className="w-9 h-9 p-0 text-black bg-[#FFFDF9] hover:bg-[#FFD23F] rounded-lg transition-all inline-flex items-center justify-center shrink-0 cursor-pointer border-2 border-black shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none"
+                        title="Ver Detalle Completo"
+                      >
+                        <Eye className="w-4 h-4" />
+                      </button>
+
+                      <button
+                        onClick={() => setSelectedOrderForCert(order)}
+                        className="w-9 h-9 p-0 text-black bg-[#FFFDF9] hover:bg-[#FFD23F] rounded-lg transition-all inline-flex items-center justify-center shrink-0 cursor-pointer border-2 border-black shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none"
+                        title="Imprimir Sticker Térmico"
+                      >
+                        <Printer className="w-4 h-4" />
+                      </button>
+
+                      {delivered ? (
+                        <span className="w-[100px] h-9 px-0 inline-flex items-center justify-center shrink-0 text-center bg-neutral-200 text-black border-2 border-black rounded-lg font-mono text-xs font-bold">
+                          Entregado
+                        </span>
+                      ) : (
+                        <button
+                          onClick={() => handleEntregar(order.id)}
+                          className="w-[100px] h-9 px-0 inline-flex items-center justify-center shrink-0 text-center bg-[#FFD23F] hover:bg-yellow-400 text-black border-2 border-black rounded-lg font-heading font-extrabold text-xs transition-all shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer"
+                        >
+                          Entregar
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            };
+
+            const renderClassifiedSection = (cfg: {
+              key: string;
+              title: string;
+              subtitle: string;
+              items: OrdenMontajeReal[];
+              headerBg: string;
+              badgeCls: string;
+              icon: React.ReactNode;
+              isDeliveredSection?: boolean;
+            }) => {
+              const isCollapsed = Boolean(collapsedSections[cfg.key]);
+              const isExpandedAll = Boolean(expandedHistorySections[cfg.key]);
+              const HISTORY_LIMIT = 10;
+              const visibleItems =
+                cfg.isDeliveredSection && !isExpandedAll
+                  ? cfg.items.slice(0, HISTORY_LIMIT)
+                  : cfg.items;
+              const hasMoreHistory =
+                Boolean(cfg.isDeliveredSection) && cfg.items.length > HISTORY_LIMIT;
+
+              return (
+                <div
+                  key={cfg.key}
+                  className="border-2 border-black rounded-xl overflow-hidden shadow-[3px_3px_0px_#000] bg-white"
+                >
+                  <div
+                    className={`px-3.5 py-2.5 border-b-2 border-black flex items-center justify-between gap-2 flex-wrap ${cfg.headerBg}`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-7 h-7 rounded-lg bg-white border-2 border-black flex items-center justify-center shrink-0 shadow-[1px_1px_0px_#000]">
+                        {cfg.icon}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="text-sm font-heading font-extrabold text-black">
+                            {cfg.title}
+                          </h4>
+                          <span
+                            className={`text-[11px] font-mono font-extrabold px-2 py-0.5 rounded-full border border-black shadow-[1px_1px_0px_#000] ${cfg.badgeCls}`}
+                          >
+                            {cfg.items.length}{" "}
+                            {cfg.items.length === 1 ? "orden" : "órdenes"}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-neutral-800 font-medium">
+                          {cfg.subtitle}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {hasMoreHistory && !isCollapsed && (
+                        <button
+                          type="button"
+                          onClick={() => toggleHistoryExpand(cfg.key)}
+                          className="px-2.5 py-1 rounded-md border-2 border-black bg-white hover:bg-[#FFD23F] text-black text-[11px] font-heading font-extrabold cursor-pointer shadow-[1px_1px_0px_#000] transition-colors"
+                        >
+                          {isExpandedAll
+                            ? `Mostrar últimos ${HISTORY_LIMIT}`
+                            : `Ver todos (${cfg.items.length})`}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => toggleSectionCollapse(cfg.key)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border-2 border-black bg-white hover:bg-neutral-100 text-black text-[11px] font-heading font-extrabold cursor-pointer shadow-[1px_1px_0px_#000] transition-colors"
+                        title={isCollapsed ? "Expandir sección" : "Contraer sección"}
+                      >
+                        {isCollapsed ? (
+                          <>
+                            <span>Expandir</span>
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          </>
+                        ) : (
+                          <>
+                            <span>Contraer</span>
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {!isCollapsed &&
+                    (cfg.items.length === 0 ? (
+                      <div className="px-4 py-4 text-xs font-mono text-neutral-600 bg-[#FFFDF9] flex items-center justify-between gap-2">
+                        <span>No hay órdenes en esta sección con los filtros actuales.</span>
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-sm">
+                          <thead className="bg-[#FAF6EE] text-black uppercase tracking-wider border-b-2 border-black font-mono text-xs font-black select-none">
+                            <tr>
+                              <th className="py-3 px-4 font-black text-black">Reg. Interno &amp; Fechas</th>
+                              <th className="py-3 px-4 font-black text-black">Cliente &amp; Canal</th>
+                              <th className="py-3 px-4 font-black text-black">Modalidad &amp; Cantidad</th>
+                              <th className="py-3 px-4 font-black text-black">Hardware Verificado</th>
+                              <th className="py-3 px-4 font-black text-black">Técnico Responsable</th>
+                              <th className="py-3 px-4 font-black text-black">Estado &amp; Progreso</th>
+                              <th className="py-3 px-4 font-black text-black text-right">ACCIONES</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-black/10 text-black">
+                            {visibleItems.map(renderOrderRow)}
+                          </tbody>
+                        </table>
+                      </div>
+                    ))}
+                </div>
+              );
+            };
+
+            const showMontajeSections =
+              tipoServicioFilter === "TODOS" || tipoServicioFilter === "Montaje";
+            const showExpansionSections =
+              tipoServicioFilter === "TODOS" || tipoServicioFilter === "Expansion";
+            const showEnProcesoSections =
+              estadoFilter === "TODOS" ||
+              estadoFilter === "EN_PROCESO" ||
+              estadoFilter === "LISTO_RETIRO";
+            const showEntregadosSections =
+              estadoFilter === "TODOS" || estadoFilter === "ENTREGADO";
+
+            const activeLabel =
+              estadoFilter === "LISTO_RETIRO"
+                ? "Listos para Retiro"
+                : "En Proceso / En Taller";
+
+            const sectionsToRender = [
+              ...(showMontajeSections && showEnProcesoSections
+                ? [
+                    {
+                      key: "montajes_activos",
+                      title: `Montajes de PC · ${activeLabel}`,
+                      subtitle: "Armado en laboratorio y equipos pendientes de entrega (más recientes arriba).",
+                      items: classifiedSections.montajesActivos,
+                      headerBg: "bg-[#FFD23F]/35",
+                      badgeCls: "bg-[#FFD23F] text-black",
+                      icon: <Cpu className="w-4 h-4 text-black" />,
+                      isDeliveredSection: false,
+                    },
+                  ]
+                : []),
+              ...(showExpansionSections && showEnProcesoSections
+                ? [
+                    {
+                      key: "expansiones_activas",
+                      title: `Expansiones de Notebook · ${activeLabel}`,
+                      subtitle: "Upgrades de RAM y SSD en ejecución o listos para retirar (más recientes arriba).",
+                      items: classifiedSections.expansionesActivas,
+                      headerBg: "bg-[#2A9D8F]/20",
+                      badgeCls: "bg-[#2A9D8F] text-white",
+                      icon: <Laptop className="w-4 h-4 text-[#2A9D8F]" />,
+                      isDeliveredSection: false,
+                    },
+                  ]
+                : []),
+              ...(showMontajeSections && showEntregadosSections
+                ? [
+                    {
+                      key: "montajes_entregados",
+                      title: "Montajes de PC · Ya Entregados",
+                      subtitle: "Historial de PCs ensambladas y entregadas al cliente (más recientes primero).",
+                      items: classifiedSections.montajesEntregados,
+                      headerBg: "bg-[#FAF6EE]",
+                      badgeCls: "bg-black text-[#FFD23F]",
+                      icon: <PackageCheck className="w-4 h-4 text-[#2A9D8F]" />,
+                      isDeliveredSection: true,
+                    },
+                  ]
+                : []),
+              ...(showExpansionSections && showEntregadosSections
+                ? [
+                    {
+                      key: "expansiones_entregadas",
+                      title: "Expansiones de Notebook · Ya Entregadas",
+                      subtitle: "Historial de ampliaciones de notebook finalizadas y entregadas (más recientes primero).",
+                      items: classifiedSections.expansionesEntregadas,
+                      headerBg: "bg-[#FAF6EE]",
+                      badgeCls: "bg-[#2A9D8F] text-white",
+                      icon: <PackageCheck className="w-4 h-4 text-[#2A9D8F]" />,
+                      isDeliveredSection: true,
+                    },
+                  ]
+                : []),
+            ];
+
+            if (filteredMontajes.length === 0) {
+              return (
+                <div className="border-2 border-black rounded-lg p-10 text-center bg-[#FAF6EE] text-neutral-700 font-mono text-sm shadow-[2px_2px_0px_#000] space-y-2">
+                  <p>No se encontraron órdenes con los filtros aplicados.</p>
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={handleClearFilters}
+                      className="px-3 py-1.5 rounded-lg border-2 border-black bg-[#FFD23F] text-black text-xs font-heading font-extrabold cursor-pointer shadow-[2px_2px_0px_#000]"
+                    >
+                      Restablecer filtros
+                    </button>
+                  )}
+                </div>
+              );
+            }
+
+            return (
+              <div className="space-y-4">
+                {sectionsToRender.map(renderClassifiedSection)}
+              </div>
+            );
+          })()}
         </section>
 
         {/* Modal de Detalle Completo de la Orden (Diseño Horizontal Panorámico estilo Recepción) */}
