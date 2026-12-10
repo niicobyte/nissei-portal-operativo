@@ -65,6 +65,7 @@ import {
 import { getActiveUser } from "@/data/authData";
 import { detectRamKitInfo } from "@/data/compatibilidadPcData";
 import { consumeCloudSyncWarning } from "@/lib/cloudSync";
+import { useLiveDataSync } from "@/lib/liveSync";
 import {
   saveWorkDraft,
   loadWorkDraft,
@@ -545,6 +546,19 @@ export default function TecnicosDashboardPage() {
     window.addEventListener("focus", handleWindowFocus);
     return () => window.removeEventListener("focus", handleWindowFocus);
   }, []);
+
+  // Sincronización en vivo: si otro usuario guarda cambios, se recargan las órdenes al instante
+  useLiveDataSync(async () => {
+    const dbData = await fetchMontajesFromMySQL().catch(() => null);
+    if (!dbData || dbData.length === 0) return;
+    setMontajes(dbData);
+    setSelectedOrderForDetail((prev) =>
+      prev ? dbData.find((m) => m.id === prev.id) || prev : prev
+    );
+    setSelectedOrderForCert((prev) =>
+      prev ? dbData.find((m) => m.id === prev.id) || prev : prev
+    );
+  });
 
   const buildTecnicosDraft = () => ({
     searchTerm,

@@ -91,6 +91,7 @@ import {
   matchesSmartSatiSearch,
 } from "@/lib/crossMatch";
 import { consumeCloudSyncWarning } from "@/lib/cloudSync";
+import { useLiveDataSync } from "@/lib/liveSync";
 
 const ITEMS_PER_PAGE = 25;
 
@@ -316,6 +317,9 @@ export default function RecepcionCdeDashboardPage() {
       // Caché local ya cargada
     }
   };
+
+  // Sincronización en vivo: cambios guardados por otros usuarios se reflejan al instante
+  useLiveDataSync(() => refreshCdeAndAsuFromCloud());
 
   useEffect(() => {
     setIsClient(true);

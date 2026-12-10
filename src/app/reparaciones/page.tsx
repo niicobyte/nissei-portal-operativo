@@ -38,6 +38,7 @@ import {
 } from "@/data/tallerReparacionesData";
 import { getActiveUser } from "@/data/authData";
 import { consumeCloudSyncWarning } from "@/lib/cloudSync";
+import { useLiveDataSync } from "@/lib/liveSync";
 import { AuthBadge } from "@/components/common/AuthBadge";
 import { AuthGuard } from "@/components/common/AuthGuard";
 import { CleanSelect } from "@/components/common/CleanSelect";
@@ -111,6 +112,9 @@ export default function TallerReparacionesPage() {
       }
     }
   };
+
+  // Sincronización en vivo: cambios guardados por otros usuarios se reflejan al instante
+  useLiveDataSync(() => syncReparacionesFromCloud(false));
 
   // Carga inicial desde MySQL (/api/db?module=reparaciones) y sincronización con el perfil autenticado
   useEffect(() => {

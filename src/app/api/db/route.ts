@@ -36,6 +36,16 @@ import { resolveAuthenticatedUser, hasValidAdminHeader } from "@/middleware";
 
 export const dynamic = "force-dynamic";
 
+// Versión global de datos para sincronización en vivo entre usuarios (se incrementa en cada guardado)
+const liveSyncStore = globalThis as unknown as { __nisseiDataVersion?: number };
+function getDataVersion(): number {
+  if (!liveSyncStore.__nisseiDataVersion) liveSyncStore.__nisseiDataVersion = Date.now();
+  return liveSyncStore.__nisseiDataVersion;
+}
+function bumpDataVersion(): void {
+  liveSyncStore.__nisseiDataVersion = Math.max(Date.now(), getDataVersion() + 1);
+}
+
 export async function GET(req: NextRequest) {
   try {
     const { user, outdatedDeploy } = resolveAuthenticatedUser(req);
@@ -54,6 +64,12 @@ export async function GET(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const mod = searchParams.get("module") || "all";
+    if (mod === "sync_version") {
+      return NextResponse.json(
+        { ok: true, version: getDataVersion() },
+        { headers: { "Cache-Control": "no-store" } }
+      );
+    }
     const serverInfo = getMysqlInfo();
 
     if (mod === "reparaciones") {
@@ -150,6 +166,12 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const res = await handlePost(req);
+  if (res.status < 400) bumpDataVersion();
+  return res;
+}
+
+async function handlePost(req: NextRequest) {
   try {
     const { user, outdatedDeploy } = resolveAuthenticatedUser(req);
     if (!user && !hasValidAdminHeader(req)) {

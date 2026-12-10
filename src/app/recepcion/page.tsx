@@ -119,6 +119,7 @@ import {
   matchesSmartSatiSearch,
 } from "@/lib/crossMatch";
 import { consumeCloudSyncWarning } from "@/lib/cloudSync";
+import { useLiveDataSync } from "@/lib/liveSync";
 import { AuthBadge } from "@/components/common/AuthBadge";
 import { AuthGuard } from "@/components/common/AuthGuard";
 import { SatiThermalPrintModal } from "@/components/common/SatiThermalPrintModal";
@@ -1452,6 +1453,9 @@ export default function RecepcionDashboardPage() {
   const [csvReport, setCsvReport] = useState<
     (ResultadoCargaCSV & { fileName: string; timestamp: string }) | null
   >(null);
+
+  // Sincronización en vivo: cambios guardados por otros usuarios se reflejan al instante
+  useLiveDataSync(() => syncRecepcionAndCdeFromCloud(false));
 
   const syncRecepcionAndCdeFromCloud = async (showFeedback = false) => {
     if (!showFeedback && csvUploadLockRef.current) return;
