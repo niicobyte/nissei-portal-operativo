@@ -96,7 +96,7 @@ async function main() {
 
   const nextProc = spawn(
     process.execPath,
-    [nextCli, 'start', '-H', '0.0.0.0', '-p', String(port)],
+    [nextCli, 'start', '-H', '::', '-p', String(port)],
     {
       cwd: rootDir,
       stdio: 'inherit',
@@ -145,6 +145,10 @@ async function main() {
         console.log(`🔒 TÚNEL CLOUDFLARE FIJO CONECTADO: ${fixedUrl}`);
         console.log('   (Enlace permanente HTTPS protegido por la red de Cloudflare)');
         console.log('====================================================================\n');
+      }
+
+      if (/\bERR\b|failed to|unable to/i.test(text)) {
+        process.stderr.write(`[cloudflared] ${text}`);
       }
 
       const match = text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
