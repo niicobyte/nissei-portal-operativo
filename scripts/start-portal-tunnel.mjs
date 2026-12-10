@@ -111,13 +111,14 @@ async function main() {
     console.warn('\n⚠️  No se encontró cloudflared instalado. El portal funciona en red local.');
   } else {
     const tunnelToken = (process.env.CLOUDFLARE_TUNNEL_TOKEN || '').trim();
+    const configuredPublicUrl = (process.env.CLOUDFLARE_PUBLIC_URL || '').trim();
     const cfArgs = tunnelToken
       ? ['tunnel', '--no-autoupdate', 'run', '--token', tunnelToken]
       : ['tunnel', '--no-autoupdate', '--url', `http://localhost:${port}`];
 
     console.log(
       tunnelToken
-        ? '🌐 Conectando Cloudflare Tunnel permanente (dominio configurado)...'
+        ? `🌐 Conectando Cloudflare Tunnel fijo${configuredPublicUrl ? ` (${configuredPublicUrl})` : ''}...`
         : '🌐 Generando enlace público HTTPS gratuito con Cloudflare Tunnel...'
     );
 
@@ -130,6 +131,22 @@ async function main() {
     let announcedUrl = false;
     const inspectOutput = (chunk) => {
       const text = chunk.toString('utf-8');
+      if (tunnelToken && !announcedUrl && /Registered tunnel connection/i.test(text)) {
+        announcedUrl = true;
+        const fixedUrl = configuredPublicUrl || '(Dominio fijo en Cloudflare Zero Trust)';
+        try {
+          if (configuredPublicUrl) {
+            fs.writeFileSync(path.join(rootDir, '.local-tunnel-url.txt'), `${configuredPublicUrl}\n`, 'utf-8');
+          }
+        } catch {
+          // Ignorar error de escritura auxiliar
+        }
+        console.log('\n====================================================================');
+        console.log(`🔒 TÚNEL CLOUDFLARE FIJO CONECTADO: ${fixedUrl}`);
+        console.log('   (Enlace permanente HTTPS protegido por la red de Cloudflare)');
+        console.log('====================================================================\n');
+      }
+
       const match = text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
       if (match && !announcedUrl) {
         announcedUrl = true;
