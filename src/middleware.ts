@@ -55,10 +55,30 @@ export function resolveAuthenticatedUser(req: NextRequest): ResolvedSession {
 const KIOSK_SELLER_COOKIE = "nissei_kiosk_vendedor";
 const DEFAULT_OPERATOR_HOST = "system-integrated.up.railway.app";
 
+function isPrivateOrLocalHost(host: string): boolean {
+  if (!host) return true;
+  if (
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "::1" ||
+    host.endsWith(".local")
+  ) {
+    return true;
+  }
+  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  const m172 = host.match(/^172\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
+  if (m172) {
+    const oct = Number(m172[1]);
+    if (oct >= 16 && oct <= 31) return true;
+  }
+  return false;
+}
+
 /**
- * Determina si la petición proviene del segundo dominio exclusivo de vendedores en Railway.
- * Cualquier dominio adicional en Railway distinto al dominio operativo principal (system-integrated.up.railway.app)
- * queda bloqueado al 100% para mostrar únicamente /armar-pc.
+ * Determina si la petición proviene del dominio exclusivo de vendedores (/armar-pc) en Railway.
+ * En el servidor local / LAN / Cloudflare Tunnel (spv.portalnissei.dpdns.org) siempre opera el
+ * portal operativo completo (/login, /recepcion, /tecnicos, /reparaciones).
  */
 export function isSellerOnlyDomain(req: NextRequest): boolean {
   const rawHost = (
@@ -72,7 +92,7 @@ export function isSellerOnlyDomain(req: NextRequest): boolean {
     .toLowerCase()
     .replace(/:\d+$/, "");
 
-  if (!rawHost || rawHost === "localhost" || rawHost === "127.0.0.1") {
+  if (isPrivateOrLocalHost(rawHost)) {
     return false;
   }
 
@@ -85,14 +105,30 @@ export function isSellerOnlyDomain(req: NextRequest): boolean {
     return true;
   }
 
-  const primaryOperatorHost = (
-    process.env.PRIMARY_OPERATOR_HOST || DEFAULT_OPERATOR_HOST
-  )
-    .trim()
-    .toLowerCase();
+  const operatorHosts = [
+    process.env.PRIMARY_OPERATOR_HOST || DEFAULT_OPERATOR_HOST,
+    ...(process.env.OPERATOR_HOSTS || "").split(","),
+    "spv.portalnissei.dpdns.org",
+    "portalnissei.dpdns.org",
+  ]
+    .map((h) => h.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, ""))
+    .filter(Boolean);
 
-  // Si es un dominio desplegado que NO es el dominio principal de operadores, es el dominio exclusivo de vendedores
-  return rawHost !== primaryOperatorHost;
+  if (operatorHosts.includes(rawHost) || rawHost.endsWith(".trycloudflare.com")) {
+    return false;
+  }
+
+  // Solo en despliegues de Railway, cualquier dominio adicional distinto al de operadores es exclusivo de vendedores
+  const isRailwayEnv = Boolean(
+    process.env.RAILWAY_ENVIRONMENT ||
+      process.env.RAILWAY_SERVICE_NAME ||
+      process.env.RAILWAY_PROJECT_ID
+  );
+  if (isRailwayEnv) {
+    return true;
+  }
+
+  return false;
 }
 
 export function hasValidAdminHeader(req: NextRequest): boolean {
