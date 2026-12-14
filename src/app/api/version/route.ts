@@ -4,38 +4,91 @@ import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 
-const SERVER_BOOT_ID = `boot-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-let cachedNextBuildId: string | null = null;
+const versionGlobal = globalThis as unknown as {
+  __nisseiFallbackBootId?: string;
+};
+
+function getStableFallbackBootId(): string {
+  if (!versionGlobal.__nisseiFallbackBootId) {
+    versionGlobal.__nisseiFallbackBootId = `boot-${Date.now()}`;
+  }
+  return versionGlobal.__nisseiFallbackBootId;
+}
+
+function getGitHeadSha(): string {
+  try {
+    const gitDir = path.join(process.cwd(), ".git");
+    const headPath = path.join(gitDir, "HEAD");
+    if (!fs.existsSync(headPath)) return "";
+    const headContent = fs.readFileSync(headPath, "utf8").trim();
+    if (headContent.startsWith("ref:")) {
+      const refRel = headContent.slice(4).trim();
+      const refPath = path.join(gitDir, refRel);
+      if (fs.existsSync(refPath)) {
+        return fs.readFileSync(refPath, "utf8").trim().slice(0, 12);
+      }
+      const packedRefsPath = path.join(gitDir, "packed-refs");
+      if (fs.existsSync(packedRefsPath)) {
+        const lines = fs.readFileSync(packedRefsPath, "utf8").split(/\r?\n/);
+        for (const line of lines) {
+          if (!line || line.startsWith("#") || line.startsWith("^")) continue;
+          const [sha, ref] = line.trim().split(/\s+/);
+          if (ref === refRel && sha) return sha.slice(0, 12);
+        }
+      }
+      return "";
+    }
+    return headContent.slice(0, 12);
+  } catch {
+    return "";
+  }
+}
 
 function getNextBuildId(): string {
-  if (cachedNextBuildId !== null) return cachedNextBuildId;
   try {
     const buildIdPath = path.join(process.cwd(), ".next", "BUILD_ID");
     if (fs.existsSync(buildIdPath)) {
-      cachedNextBuildId = fs.readFileSync(buildIdPath, "utf8").trim();
-      return cachedNextBuildId;
+      const id = fs.readFileSync(buildIdPath, "utf8").trim();
+      if (id) return id;
     }
   } catch {
-    // Entorno sin archivo .next/BUILD_ID (ej. desarrollo)
+    // Entorno sin archivo .next/BUILD_ID
   }
-  cachedNextBuildId = "";
   return "";
 }
 
 /**
- * Expone un identificador único del deploy/build activo en el servidor.
- * Permite detectar automáticamente nuevos deploys en Railway y renovar sesiones.
+ * Expone un identificador estable del deploy/build activo en el servidor.
+ * - En desarrollo (next dev): devuelve un identificador estable para no expulsar sesiones al recompilar rutas.
+ * - En producción local / Cloudflare Tunnel: usa el commit Git / BUILD_ID real (no cambia si solo se reinicia la PC).
+ * - En Railway: usa RAILWAY_DEPLOYMENT_ID / RAILWAY_GIT_COMMIT_SHA.
  */
 export async function GET() {
   try {
+    if (process.env.NODE_ENV === "development") {
+      return NextResponse.json(
+        { ok: true, deployId: "dev-local-stable" },
+        {
+          headers: {
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+          },
+        }
+      );
+    }
+
     const railwayDepId = (process.env.RAILWAY_DEPLOYMENT_ID || "").trim();
-    const commitSha = (process.env.RAILWAY_GIT_COMMIT_SHA || "").trim();
+    const railwayCommit = (process.env.RAILWAY_GIT_COMMIT_SHA || "").trim().slice(0, 12);
+    const localGitSha = getGitHeadSha();
     const nextBuildId = getNextBuildId();
+
     const rawId =
       railwayDepId ||
-      [nextBuildId, commitSha].filter(Boolean).join("-") ||
-      SERVER_BOOT_ID;
-    const deployId = rawId.replace(/[:\s]/g, "_");
+      (railwayCommit ? `rw-${railwayCommit}` : "") ||
+      (localGitSha ? `git-${localGitSha}` : "") ||
+      nextBuildId ||
+      getStableFallbackBootId();
+
+    const deployId = rawId.replace(/[:;\s]/g, "_");
 
     return NextResponse.json(
       { ok: true, deployId },
@@ -47,7 +100,7 @@ export async function GET() {
     );
   } catch {
     return NextResponse.json(
-      { ok: true, deployId: SERVER_BOOT_ID },
+      { ok: true, deployId: getStableFallbackBootId() },
       {
         headers: {
           "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",

@@ -114,7 +114,7 @@ export default function TallerReparacionesPage() {
   };
 
   // Sincronización en vivo: cambios guardados por otros usuarios se reflejan al instante
-  useLiveDataSync(() => syncReparacionesFromCloud(false));
+  useLiveDataSync(() => syncReparacionesFromCloud(false), "reparaciones");
 
   // Carga inicial desde MySQL (/api/db?module=reparaciones) y sincronización con el perfil autenticado
   useEffect(() => {

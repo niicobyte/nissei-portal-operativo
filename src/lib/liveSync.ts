@@ -2,16 +2,19 @@
 
 import { useEffect, useRef } from "react";
 
+export type LiveSyncScope = "all" | "montajes" | "recepcion" | "cde" | "reparaciones";
+
 /**
- * Sincronización en vivo entre todos los usuarios conectados al portal.
- * Consulta periódicamente /api/db?module=sync_version (respuesta mínima, sin tocar MySQL)
- * y, cuando otro usuario guardó cambios, ejecuta `onRemoteChange` para recargar los datos.
+ * Sincronización en vivo entre usuarios conectados al portal, segmentada por módulo.
+ * Consulta /api/db?module=sync_version (respuesta mínima en memoria, 0 consultas a MySQL)
+ * y solo recarga cuando el módulo activo (`scope`) tuvo cambios reales guardados.
  */
 export const LIVE_SYNC_EVENT = "nissei:live-data-changed";
 
 export function useLiveDataSync(
   onRemoteChange: () => void | Promise<void>,
-  intervalMs = 4000
+  scope: LiveSyncScope = "all",
+  intervalMs = 5000
 ) {
   const callbackRef = useRef(onRemoteChange);
   callbackRef.current = onRemoteChange;
@@ -29,12 +32,16 @@ export function useLiveDataSync(
         const res = await fetch("/api/db?module=sync_version", { cache: "no-store" });
         if (!res.ok) return;
         const json = await res.json().catch(() => null);
-        const version = Number(json?.version) || 0;
+        const scopedVal =
+          scope !== "all" && json?.scopes && typeof json.scopes[scope] === "number"
+            ? Number(json.scopes[scope])
+            : Number(json?.version);
+        const version = scopedVal || 0;
         if (!version) return;
         if (lastVersion !== null && version !== lastVersion) {
           lastVersion = version;
           await callbackRef.current();
-          window.dispatchEvent(new CustomEvent(LIVE_SYNC_EVENT, { detail: { version } }));
+          window.dispatchEvent(new CustomEvent(LIVE_SYNC_EVENT, { detail: { version, scope } }));
         } else {
           lastVersion = version;
         }
@@ -59,5 +66,5 @@ export function useLiveDataSync(
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
     };
-  }, [intervalMs]);
+  }, [scope, intervalMs]);
 }

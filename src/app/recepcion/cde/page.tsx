@@ -319,7 +319,7 @@ export default function RecepcionCdeDashboardPage() {
   };
 
   // Sincronización en vivo: cambios guardados por otros usuarios se reflejan al instante
-  useLiveDataSync(() => refreshCdeAndAsuFromCloud());
+  useLiveDataSync(() => refreshCdeAndAsuFromCloud(), "cde");
 
   useEffect(() => {
     setIsClient(true);

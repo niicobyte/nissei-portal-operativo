@@ -36,14 +36,82 @@ import { resolveAuthenticatedUser, hasValidAdminHeader } from "@/middleware";
 
 export const dynamic = "force-dynamic";
 
-// Versión global de datos para sincronización en vivo entre usuarios (se incrementa en cada guardado)
-const liveSyncStore = globalThis as unknown as { __nisseiDataVersion?: number };
-function getDataVersion(): number {
-  if (!liveSyncStore.__nisseiDataVersion) liveSyncStore.__nisseiDataVersion = Date.now();
-  return liveSyncStore.__nisseiDataVersion;
+// Versiones por módulo en memoria para sincronización en vivo sin recargas cruzadas innecesarias
+type SyncScopes = {
+  all: number;
+  montajes: number;
+  recepcion: number;
+  cde: number;
+  reparaciones: number;
+};
+
+const liveSyncStore = globalThis as unknown as { __nisseiSyncScopes?: SyncScopes };
+
+function getSyncScopes(): SyncScopes {
+  if (!liveSyncStore.__nisseiSyncScopes) {
+    const init = Date.now();
+    liveSyncStore.__nisseiSyncScopes = {
+      all: init,
+      montajes: init,
+      recepcion: init,
+      cde: init,
+      reparaciones: init,
+    };
+  }
+  return liveSyncStore.__nisseiSyncScopes;
 }
-function bumpDataVersion(): void {
-  liveSyncStore.__nisseiDataVersion = Math.max(Date.now(), getDataVersion() + 1);
+
+const MONTAJE_ONLY_ACTIONS = new Set([
+  "ADD_MONTAJE",
+  "UPDATE_MONTAJE_TECNICO",
+  "UPDATE_MONTAJE_STAGE",
+  "UPDATE_MONTAJE_ESTADO",
+  "UPDATE_MONTAJE_INCIDENCIAS",
+  "SAVE_INCIDENCIA_MEDIA",
+  "DELETE_INCIDENCIA_MEDIA",
+  "RESET_MONTAJES",
+  "SYNC_ALL_MONTAJES_TO_MYSQL",
+  "BULK_UPDATE_MONTAJES_CSV",
+  "UPSERT_CATALOGO_SKU",
+]);
+
+const RECEPCION_SATI_ACTIONS = new Set([
+  "ASIGNAR_TECNICO",
+  "FINALIZAR_REPARACION",
+  "RESET_REPARACIONES",
+  "ADD_RECEPCION_TICKET",
+  "SAVE_PORTAL_CONFIG",
+  "UPDATE_RECEPCION_DETALLES",
+  "UPDATE_RECEPCION_STATUS",
+  "BULK_UPDATE_RECEPCION_CSV",
+  "RESET_RECEPCION",
+  "PRUNE_RECEPCION_BY_IDS",
+  "TOGGLE_CDE_CHECKIN",
+  "UPDATE_SATI_TICKET",
+  "LINK_CROSS_MATCH",
+  "UNLINK_CROSS_MATCH",
+  "NOTIFICAR_Y_RECIBIR_SATI",
+  "BULK_UPDATE_CDE_CSV",
+  "RESET_CDE",
+  "SYNC_ALL_SATI_TO_MYSQL",
+]);
+
+function bumpDataVersion(action?: string): void {
+  const scopes = getSyncScopes();
+  const next = Math.max(Date.now(), scopes.all + 1);
+  scopes.all = next;
+  if (action && MONTAJE_ONLY_ACTIONS.has(action)) {
+    scopes.montajes = next;
+  } else if (action && RECEPCION_SATI_ACTIONS.has(action)) {
+    scopes.recepcion = next;
+    scopes.cde = next;
+    scopes.reparaciones = next;
+  } else {
+    scopes.montajes = next;
+    scopes.recepcion = next;
+    scopes.cde = next;
+    scopes.reparaciones = next;
+  }
 }
 
 export async function GET(req: NextRequest) {
@@ -65,8 +133,9 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const mod = searchParams.get("module") || "all";
     if (mod === "sync_version") {
+      const scopes = getSyncScopes();
       return NextResponse.json(
-        { ok: true, version: getDataVersion() },
+        { ok: true, version: scopes.all, scopes },
         { headers: { "Cache-Control": "no-store" } }
       );
     }
@@ -166,12 +235,13 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const res = await handlePost(req);
-  if (res.status < 400) bumpDataVersion();
+  const meta: { action?: string } = {};
+  const res = await handlePost(req, meta);
+  if (res.status < 400) bumpDataVersion(meta.action);
   return res;
 }
 
-async function handlePost(req: NextRequest) {
+async function handlePost(req: NextRequest, meta: { action?: string }) {
   try {
     const { user, outdatedDeploy } = resolveAuthenticatedUser(req);
     if (!user && !hasValidAdminHeader(req)) {
@@ -191,6 +261,7 @@ async function handlePost(req: NextRequest) {
     const pool = getPool();
     const body = await req.json();
     const { action } = body;
+    meta.action = typeof action === "string" ? action : undefined;
 
     // 1. Asignar orden a técnico en Taller de Reparaciones
     if (action === "ASIGNAR_TECNICO") {

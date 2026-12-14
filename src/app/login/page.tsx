@@ -306,18 +306,11 @@ function LoginForm() {
 
   const completeLoginAndSync = async (authUser: UserProfile) => {
     setError(null);
-    setSuccess(`Autenticado como ${authUser.nombre}. Sincronizando con MySQL en la nube...`);
+    setSuccess(`Autenticado como ${authUser.nombre}. Abriendo módulo...`);
 
-    const serverDeployId = deployIdRef.current || (await fetchServerDeployId(2500));
+    const serverDeployId = deployIdRef.current || (await fetchServerDeployId(1500));
     if (serverDeployId) {
       updateSessionDeployVersion(serverDeployId);
-    }
-
-    try {
-      const { syncAllModulesFromMySQL } = await import("@/lib/cloudSync");
-      await syncAllModulesFromMySQL(7000).catch(() => {});
-    } catch {
-      // Ignorar fallo de carga asíncrona
     }
 
     const candidateReturnTo = isValidReturnToPath(returnToParam)

@@ -1455,7 +1455,7 @@ export default function RecepcionDashboardPage() {
   >(null);
 
   // Sincronización en vivo: cambios guardados por otros usuarios se reflejan al instante
-  useLiveDataSync(() => syncRecepcionAndCdeFromCloud(false));
+  useLiveDataSync(() => syncRecepcionAndCdeFromCloud(false), "recepcion");
 
   const syncRecepcionAndCdeFromCloud = async (showFeedback = false) => {
     if (!showFeedback && csvUploadLockRef.current) return;

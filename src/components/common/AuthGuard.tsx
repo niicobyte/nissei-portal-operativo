@@ -6,6 +6,7 @@ import { Lock, ShieldAlert, Clock, RefreshCw } from "lucide-react";
 import {
   getActiveUser,
   getSessionDeployVersion,
+  updateSessionDeployVersion,
   fetchServerDeployId,
   savePendingReturnTo,
   logout,
@@ -112,7 +113,9 @@ export function AuthGuard({ children, requiredModule }: AuthGuardProps) {
     fetchServerDeployId(3500).then((serverDeployId) => {
       if (!active) return;
       const sessionDeployId = getSessionDeployVersion();
-      if (serverDeployId && sessionDeployId !== serverDeployId) {
+      if (serverDeployId && !sessionDeployId) {
+        updateSessionDeployVersion(serverDeployId);
+      } else if (serverDeployId && sessionDeployId && sessionDeployId !== serverDeployId) {
         setIsChecking(false);
         forceSaveAndKickToLogin("updated", true);
         return;
@@ -131,14 +134,34 @@ export function AuthGuard({ children, requiredModule }: AuthGuardProps) {
     if (!currentUser) return;
 
     let checking = false;
+    let consecutiveMismatchId: string | null = null;
     const checkLatestDeploy = async () => {
       if (checking || deployKickStartedRef.current) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       checking = true;
       try {
-        const serverDeployId = await fetchServerDeployId(3000);
+        const serverDeployId = await fetchServerDeployId(3500);
         const sessionDeployId = getSessionDeployVersion();
-        if (serverDeployId && sessionDeployId !== serverDeployId) {
-          forceSaveAndKickToLogin("updated", true);
+        if (!serverDeployId) return;
+        if (!sessionDeployId) {
+          updateSessionDeployVersion(serverDeployId);
+          consecutiveMismatchId = null;
+          return;
+        }
+        if (sessionDeployId !== serverDeployId) {
+          // Confirmar en segunda lectura inmediata para evitar falsos positivos transitorios
+          if (consecutiveMismatchId === serverDeployId) {
+            forceSaveAndKickToLogin("updated", true);
+            return;
+          }
+          consecutiveMismatchId = serverDeployId;
+          const confirmId = await fetchServerDeployId(3500);
+          const latestSessionId = getSessionDeployVersion();
+          if (confirmId && latestSessionId && confirmId === serverDeployId && latestSessionId !== confirmId) {
+            forceSaveAndKickToLogin("updated", true);
+          }
+        } else {
+          consecutiveMismatchId = null;
         }
       } finally {
         checking = false;
@@ -147,7 +170,7 @@ export function AuthGuard({ children, requiredModule }: AuthGuardProps) {
 
     const deployInterval = setInterval(() => {
       void checkLatestDeploy();
-    }, 15000);
+    }, 30000);
 
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {

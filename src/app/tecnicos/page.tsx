@@ -558,7 +558,7 @@ export default function TecnicosDashboardPage() {
     setSelectedOrderForCert((prev) =>
       prev ? dbData.find((m) => m.id === prev.id) || prev : prev
     );
-  });
+  }, "montajes");
 
   const buildTecnicosDraft = () => ({
     searchTerm,
