@@ -83,16 +83,11 @@ function cleanupStaleProcesses(port) {
         Stop-Process -Id $c.OwningProcess -Force -ErrorAction SilentlyContinue;
       }
     }
-    $svc = Get-Service -Name Cloudflared -ErrorAction SilentlyContinue;
-    if ($svc -and $svc.Status -eq 'Running') {
-      try {
-        Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile','-Command','Stop-Service -Name Cloudflared -Force -ErrorAction SilentlyContinue; Set-Service -Name Cloudflared -StartupType Disabled -ErrorAction SilentlyContinue'
-      } catch {}
-    }
   `;
   spawnSync('powershell.exe', ['-NoProfile', '-Command', psScript], {
     stdio: 'ignore',
     windowsHide: true,
+    timeout: 5000,
   });
 }
 
@@ -133,6 +128,19 @@ function waitForLocalServer(port, timeoutMs = 20000) {
 
     attempt();
   });
+}
+
+function isWindowsServiceHttp2Active() {
+  if (process.platform !== 'win32') return false;
+  try {
+    const qc = spawnSync('sc.exe', ['qc', 'Cloudflared'], { encoding: 'utf-8', windowsHide: true });
+    const q = spawnSync('sc.exe', ['query', 'Cloudflared'], { encoding: 'utf-8', windowsHide: true });
+    const hasHttp2 = /--protocol\s+http2/i.test(qc.stdout || '');
+    const isRunning = /\bRUNNING\b/i.test(q.stdout || '');
+    return hasHttp2 && isRunning;
+  } catch {
+    return false;
+  }
 }
 
 async function main() {
@@ -256,7 +264,12 @@ async function main() {
     });
   };
 
-  if (!cloudflaredBin) {
+  if (isWindowsServiceHttp2Active()) {
+    const configuredPublicUrl = (process.env.CLOUDFLARE_PUBLIC_URL || '').trim() || 'https://portalnissei.dpdns.org';
+    console.log('\n====================================================================');
+    console.log(`🔒 SERVICIO WINDOWS CLOUDFLARED (HTTP/2) ACTIVO: ${configuredPublicUrl}`);
+    console.log('====================================================================\n');
+  } else if (!cloudflaredBin) {
     console.warn('\n⚠️  No se encontró cloudflared instalado. El portal funciona en red local.');
   } else {
     startTunnel();
