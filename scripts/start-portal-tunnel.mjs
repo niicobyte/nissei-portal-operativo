@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Inicia el Portal Operativo NISSEI en modo producción local (puerto 3000)
- * conectado a MariaDB/MySQL local y levanta Cloudflare Tunnel automáticamente.
+ * conectado a MariaDB/MySQL local y levanta Cloudflare Tunnel en modo HTTP/2 (TCP)
+ * para máxima estabilidad y velocidad a través de firewalls corporativos (Fortinet).
  *
  * Uso:
  *   npm run portal:online
@@ -11,6 +12,7 @@
 
 import { spawn, spawnSync } from 'child_process';
 import fs from 'fs';
+import http from 'http';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -65,6 +67,74 @@ function getLanIps() {
   return ips;
 }
 
+/**
+ * Libera procesos previos en el puerto 3000 o instancias sueltas de cloudflared del usuario,
+ * y si detecta el servicio Windows 'Cloudflared' corriendo en modo QUIC (que pierde paquetes en Fortinet),
+ * solicita detenerlo/deshabilitarlo una sola vez para evitar conectores fantasma duplicados.
+ */
+function cleanupStaleProcesses(port) {
+  if (process.platform !== 'win32') return;
+  const psScript = `
+    $myPid = ${process.pid};
+    Get-Process cloudflared -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -ne 0 } | Stop-Process -Force -ErrorAction SilentlyContinue;
+    $conns = Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue;
+    foreach ($c in $conns) {
+      if ($c.OwningProcess -and $c.OwningProcess -ne $myPid) {
+        Stop-Process -Id $c.OwningProcess -Force -ErrorAction SilentlyContinue;
+      }
+    }
+    $svc = Get-Service -Name Cloudflared -ErrorAction SilentlyContinue;
+    if ($svc -and $svc.Status -eq 'Running') {
+      try {
+        Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile','-Command','Stop-Service -Name Cloudflared -Force -ErrorAction SilentlyContinue; Set-Service -Name Cloudflared -StartupType Disabled -ErrorAction SilentlyContinue'
+      } catch {}
+    }
+  `;
+  spawnSync('powershell.exe', ['-NoProfile', '-Command', psScript], {
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+}
+
+function waitForLocalServer(port, timeoutMs = 20000) {
+  const started = Date.now();
+  return new Promise((resolve) => {
+    const attempt = () => {
+      const req = http.get(
+        {
+          hostname: '127.0.0.1',
+          port,
+          path: '/api/version',
+          timeout: 1500,
+        },
+        (res) => {
+          res.resume();
+          if (res.statusCode && res.statusCode < 500) {
+            resolve(true);
+            return;
+          }
+          retry();
+        }
+      );
+      req.on('error', retry);
+      req.on('timeout', () => {
+        req.destroy();
+        retry();
+      });
+    };
+
+    const retry = () => {
+      if (Date.now() - started >= timeoutMs) {
+        resolve(false);
+        return;
+      }
+      setTimeout(attempt, 250);
+    };
+
+    attempt();
+  });
+}
+
 async function main() {
   loadEnvLocal();
 
@@ -72,6 +142,8 @@ async function main() {
   const forceRebuild = process.argv.includes('--rebuild');
   const buildIdPath = path.join(rootDir, '.next', 'BUILD_ID');
   const nextCli = path.join(rootDir, 'node_modules', 'next', 'dist', 'bin', 'next');
+
+  cleanupStaleProcesses(port);
 
   if (forceRebuild || !fs.existsSync(buildIdPath)) {
     console.log('\n🔨 Generando compilación optimizada de Next.js...');
@@ -87,7 +159,7 @@ async function main() {
   }
 
   console.log('\n====================================================================');
-  console.log('🚀 INICIANDO NISSEI PORTAL OPERATIVO (SERVIDOR LOCAL + TÚNEL HTTPS)');
+  console.log('🚀 INICIANDO NISSEI PORTAL OPERATIVO (PRODUCCIÓN + TÚNEL HTTP/2)');
   console.log('====================================================================');
   console.log(`💻 En esta PC:         http://localhost:${port}`);
   for (const ip of getLanIps()) {
@@ -104,22 +176,30 @@ async function main() {
     }
   );
 
+  // Esperar a que Next.js esté 100% listo en el puerto 3000 antes de registrar el túnel en Cloudflare
+  const serverReady = await waitForLocalServer(port, 20000);
+  if (!serverReady) {
+    console.warn('⚠️  Next.js tardó más de lo esperado en responder, conectando túnel igualmente...');
+  }
+
   const cloudflaredBin = findCloudflaredBin();
   let cfProc = null;
+  let shuttingDown = false;
 
-  if (!cloudflaredBin) {
-    console.warn('\n⚠️  No se encontró cloudflared instalado. El portal funciona en red local.');
-  } else {
+  const startTunnel = () => {
+    if (!cloudflaredBin || shuttingDown) return;
+
     const tunnelToken = (process.env.CLOUDFLARE_TUNNEL_TOKEN || '').trim();
     const configuredPublicUrl = (process.env.CLOUDFLARE_PUBLIC_URL || '').trim();
+    // --protocol http2 usa TCP/TLS puro y evita que firewalls Fortinet bloqueen/pierdan paquetes UDP QUIC
     const cfArgs = tunnelToken
-      ? ['tunnel', '--no-autoupdate', 'run', '--token', tunnelToken]
-      : ['tunnel', '--no-autoupdate', '--url', `http://localhost:${port}`];
+      ? ['tunnel', '--no-autoupdate', '--protocol', 'http2', 'run', '--token', tunnelToken]
+      : ['tunnel', '--no-autoupdate', '--protocol', 'http2', '--url', `http://127.0.0.1:${port}`];
 
     console.log(
       tunnelToken
-        ? `🌐 Conectando Cloudflare Tunnel fijo${configuredPublicUrl ? ` (${configuredPublicUrl})` : ''}...`
-        : '🌐 Generando enlace público HTTPS gratuito con Cloudflare Tunnel...'
+        ? `🌐 Conectando Cloudflare Tunnel fijo en modo HTTP/2${configuredPublicUrl ? ` (${configuredPublicUrl})` : ''}...`
+        : '🌐 Generando enlace público HTTPS con Cloudflare Tunnel (HTTP/2)...'
     );
 
     cfProc = spawn(cloudflaredBin, cfArgs, {
@@ -142,8 +222,8 @@ async function main() {
           // Ignorar error de escritura auxiliar
         }
         console.log('\n====================================================================');
-        console.log(`🔒 TÚNEL CLOUDFLARE FIJO CONECTADO: ${fixedUrl}`);
-        console.log('   (Enlace permanente HTTPS protegido por la red de Cloudflare)');
+        console.log(`🔒 TÚNEL CLOUDFLARE FIJO CONECTADO (HTTP/2): ${fixedUrl}`);
+        console.log('   (Conexión TCP estable contra cortes y sin necesidad de tocar Cloudflare)');
         console.log('====================================================================\n');
       }
 
@@ -170,13 +250,20 @@ async function main() {
     cfProc.stdout.on('data', inspectOutput);
     cfProc.stderr.on('data', inspectOutput);
     cfProc.on('exit', (code) => {
-      if (code !== 0 && code !== null) {
-        console.warn(`⚠️  Cloudflare Tunnel finalizó con código ${code}.`);
-      }
+      if (shuttingDown) return;
+      console.warn(`⚠️  Cloudflare Tunnel se desconectó (código ${code ?? 'N/A'}). Reconectando en 3s...`);
+      setTimeout(startTunnel, 3000);
     });
+  };
+
+  if (!cloudflaredBin) {
+    console.warn('\n⚠️  No se encontró cloudflared instalado. El portal funciona en red local.');
+  } else {
+    startTunnel();
   }
 
   const shutdown = () => {
+    shuttingDown = true;
     console.log('\n🛑 Deteniendo servidor y túnel...');
     if (cfProc && !cfProc.killed) cfProc.kill();
     if (!nextProc.killed) nextProc.kill();
@@ -187,6 +274,7 @@ async function main() {
   process.on('SIGTERM', shutdown);
 
   nextProc.on('exit', (code) => {
+    shuttingDown = true;
     if (cfProc && !cfProc.killed) cfProc.kill();
     process.exit(code ?? 0);
   });
