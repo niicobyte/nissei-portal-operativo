@@ -13,7 +13,15 @@ export const metadata: Metadata = {
   description:
     "Consola integrada de diagnóstico industrial, validación QC, retornos SATI y ensamble técnico de PCs en NISSEI Ciudad del Este.",
   icons: {
-    icon: "/favicon.ico",
+    icon: [
+      { url: "/favicon.ico?v=2", sizes: "any" },
+      { url: "/icon-32.png?v=2", type: "image/png", sizes: "32x32" },
+      { url: "/icon-192.png?v=2", type: "image/png", sizes: "192x192" },
+    ],
+    shortcut: "/favicon.ico?v=2",
+    apple: [
+      { url: "/apple-touch-icon.png?v=2", type: "image/png", sizes: "180x180" },
+    ],
   },
 };
 
