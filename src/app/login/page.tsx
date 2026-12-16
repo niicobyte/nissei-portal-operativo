@@ -364,7 +364,7 @@ function LoginForm() {
 
   const handleToggleDbAccess = () => {
     setDbError(null);
-    if (verifyAdminPassword(password) || verifyDepositoPassword(password)) {
+    if (verifyAdminPassword(password)) {
       setDbPassword("");
       setShowDbAuthBox(false);
       setIsDbModalOpen(true);
@@ -378,7 +378,7 @@ function LoginForm() {
     setDbError(null);
     const entered = dbPassword.trim() || password.trim();
 
-    if (!verifyAdminPassword(entered) && !verifyDepositoPassword(entered)) {
+    if (!verifyAdminPassword(entered)) {
       setDbError("Contraseña incorrecta. Acceso restringido a Base de Datos.");
       return;
     }
