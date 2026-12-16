@@ -28,8 +28,9 @@ yarn-error.log*
 .env.local
 .env
 
-# database backups (contienen datos sensibles operativos)
+# database backups & local exports
 /backups/
+/exports/
 *.sql.bak
 .local-tunnel-url.txt
 
