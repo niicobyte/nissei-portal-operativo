@@ -2,6 +2,7 @@
 import {
   CATALOGO_MONTAJE_PC,
   ComponenteMontaje,
+  IncidenciaComponenteMontaje,
   detectCapacityGb,
   detectRamKitInfo,
   detectUnambiguousComponentCategory,
@@ -1184,22 +1185,36 @@ export function verificarCompatibilidadPC(
   // 2. COMPATIBILIDAD CRÍTICA DE MEMORIA RAM (DDR4 vs DDR5)
   // =========================================================================
   if (rams.length > 0) {
-    const requiredRam =
-      mb?.ramType && mb.ramType !== "UNIVERSAL"
-        ? mb.ramType
-        : cpu?.ramType && cpu.ramType !== "UNIVERSAL"
-        ? cpu.ramType
-        : undefined;
+    const mbRamReq =
+      mb?.ramType && mb.ramType !== "UNIVERSAL" ? mb.ramType : undefined;
+    const cpuRamReq =
+      cpu?.ramType && cpu.ramType !== "UNIVERSAL" ? cpu.ramType : undefined;
 
-    if (requiredRam) {
+    if (mbRamReq) {
       for (const r of rams) {
-        if (r.ramType && r.ramType !== "UNIVERSAL" && r.ramType !== requiredRam) {
+        if (r.ramType && r.ramType !== "UNIVERSAL" && r.ramType !== mbRamReq) {
           alertas.push({
             tipo: "ERROR",
             titulo: "Incompatibilidad de Generación de RAM (DDR4 vs DDR5)",
-            detalle: `La plataforma requiere memoria ${requiredRam}, pero el módulo elegido (${r.nombreWeb || r.descripcion}) es ${r.ramType}. La ranura física es diferente y no encajará.`,
+            detalle: `La placa madre requiere memoria ${mbRamReq}, pero el módulo en la orden (${r.nombreWeb || r.descripcion}) es ${r.ramType}. La ranura física es diferente y no encajará.`,
             categoriaTarget: "RAM",
-            accionSugerida: `Ver memorias RAM ${requiredRam}`,
+            accionSugerida: `Ver memorias RAM ${mbRamReq}`,
+            accionTipo: "CAMBIAR_TAB",
+          });
+          break;
+        }
+      }
+    }
+
+    if (cpuRamReq && cpuRamReq !== mbRamReq) {
+      for (const r of rams) {
+        if (r.ramType && r.ramType !== "UNIVERSAL" && r.ramType !== cpuRamReq) {
+          alertas.push({
+            tipo: "ERROR",
+            titulo: `Incompatibilidad de RAM con Procesador (${cpuRamReq} vs ${r.ramType})`,
+            detalle: `El procesador (${cpu?.nombreWeb || cpu?.descripcion}) exige memoria ${cpuRamReq}, pero el equipo cuenta con memoria ${r.ramType} (${r.nombreWeb || r.descripcion}).`,
+            categoriaTarget: "RAM",
+            accionSugerida: `Ver memorias RAM ${cpuRamReq}`,
             accionTipo: "CAMBIAR_TAB",
           });
           break;
@@ -1792,3 +1807,442 @@ export function verificarCompatibilidadPC(
 
 // Tipo de cambio referencial bancario / casas de cambio en Paraguay (USD a Guaraníes)
 export const TIPO_CAMBIO_PYG_DEFECTO = 6800;
+
+// ============================================================================
+// EVALUACIÓN DE COMPATIBILIDAD EN INCIDENCIAS Y CAMBIOS DE TALLER
+// ============================================================================
+
+export type CatalogSkuLookupMap = Map<
+  string,
+  { descripcion: string; categoria: ComponenteMontaje["categoria"] }
+>;
+
+const SAME_MODEL_ONLY_REGEX =
+  /^(?:se\s+(?:le\s+)?cambi[oó]\s+)?(?:por\s+)?(?:el\s+|la\s+|un[oa]?\s+)?(?:mismo\s+modelo|misma\s+pieza|misma\s+unidad|otr[oa]\s+igual|otr[oa]\s+unidad|unidad\s+nueva|pieza\s+nueva|nuevo\s+sellado|nueva\s+sellada|mismo\s+producto|reemplazo\s+directo|garant[ií]a)(?:\s+nuev[oa]|\s+sellad[oa]|\s+igual)?[\s.,!]*$/i;
+
+const HARDWARE_MODEL_TOKEN_REGEX =
+  /\b(RYZEN|INTEL|CORE|ULTRA|ATHLON|PENTIUM|CELERON|THREADRIPPER|I[3579][-\s]?\d{3,5}[A-Z]*|R[3579][-\s]?\d{4}[A-Z0-9]*|\d{4}X3D|\d{4}[GXTFK]{1,2}|AM4|AM5|LGA\s*\d{4}|H[345678]10[A-Z0-9-]*|B[345678][56]0[A-Z0-9-]*|Z[345678]90[A-Z0-9-]*|X[34568]70[A-Z0-9-]*|A[356]20[A-Z0-9-]*|DDR[45]|RTX\s*\d{4}|GTX\s*\d{3,4}|RX\s*\d{3,4}|GT\s*\d{3,4}|ARC\s*A\d{3}|SSD|NVME|M\.2|\d{3,4}\s*W|\d{2,3}\s*MM|E-?ATX|M-?ATX|MICRO[\s-]*ATX|MINI[\s-]*ITX)\b/i;
+
+export interface ResolvedReplacementSpec {
+  component: ComponenteMontaje;
+  source: "TEXTO_MODELO" | "CATALOGO_SKU";
+}
+
+const VALID_COMP_CATEGORIES = new Set<ComponenteMontaje["categoria"]>([
+  "PROCESADOR",
+  "PLACA_MADRE",
+  "RAM",
+  "GPU",
+  "ALMACENAMIENTO",
+  "FUENTE",
+  "GABINETE",
+  "REFRIGERACION",
+  "NOTEBOOK",
+  "OTROS",
+]);
+
+function normalizeToCompCategoria(raw?: string | null): ComponenteMontaje["categoria"] {
+  const up = String(raw || "").trim().toUpperCase() as ComponenteMontaje["categoria"];
+  return VALID_COMP_CATEGORIES.has(up) ? up : "OTROS";
+}
+
+/**
+ * Interpreta el texto de reemplazo y/o el Nuevo SKU de una incidencia de taller
+ * para determinar qué componente efectivo queda instalado tras el cambio.
+ * Si el texto dice únicamente "mismo modelo / unidad nueva" sin cambiar de modelo, retorna null.
+ */
+export function extractReplacementHardwareSpec(params: {
+  origComp?: ComponenteMontaje | null;
+  categoriaFallback?: string | null;
+  reemplazoText?: string | null;
+  nuevoSku?: string | null;
+  nuevoSerial?: string | null;
+  catalogLookup?: CatalogSkuLookupMap;
+}): ResolvedReplacementSpec | null {
+  const rawReemplazo = String(params.reemplazoText || "")
+    .replace(/\s*\r?\n\s*/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+
+  const cleanedModelText = rawReemplazo
+    .replace(
+      /^(?:se\s+(?:le\s+)?(?:cambi[oó]|reemplaz[oó])\s+(?:por\s+)?(?:un[oa]?\s+)?|reemplazo\s*:?\s*|cambio\s+por\s*:?\s*|modelo\s+nuevo\s*:?\s*)/i,
+      ""
+    )
+    .trim();
+
+  const nuevoSkuClean = String(params.nuevoSku || "").trim();
+  const origSkuClean = String(params.origComp?.sku || "").trim();
+  const skuChanged = Boolean(
+    nuevoSkuClean &&
+      nuevoSkuClean.toLowerCase() !== origSkuClean.toLowerCase()
+  );
+
+  const isSameModelText =
+    !cleanedModelText ||
+    SAME_MODEL_ONLY_REGEX.test(cleanedModelText) ||
+    (/\bmismo\s+modelo\b/i.test(cleanedModelText) &&
+      !HARDWARE_MODEL_TOKEN_REGEX.test(cleanedModelText));
+
+  // 1. Prioridad: si el técnico escribió explícitamente un modelo de hardware en "Reemplazo"
+  if (!isSameModelText) {
+    const upper = cleanedModelText.toUpperCase();
+    const detectedCat = detectUnambiguousComponentCategory(cleanedModelText);
+    const hasBrand = KNOWN_BRANDS.some((b) => upper.includes(b));
+    const hasModelTokens =
+      Boolean(detectedCat) ||
+      HARDWARE_MODEL_TOKEN_REGEX.test(cleanedModelText) ||
+      (hasBrand && /\d/.test(cleanedModelText));
+
+    if (hasModelTokens) {
+      const fallbackCat = normalizeToCompCategoria(params.categoriaFallback);
+      const baseCat =
+        params.origComp?.categoria && params.origComp.categoria !== "OTROS"
+          ? params.origComp.categoria
+          : fallbackCat !== "OTROS"
+          ? fallbackCat
+          : undefined;
+      const effectiveCat =
+        detectedCat && detectedCat !== "NOTEBOOK"
+          ? detectedCat
+          : baseCat || detectedCat || "OTROS";
+
+      // Si además cambió el SKU y está en catálogo con una descripción más completa del mismo tipo, enriquecer
+      const catEntry =
+        skuChanged && params.catalogLookup
+          ? params.catalogLookup.get(nuevoSkuClean.toLowerCase())
+          : undefined;
+      const finalDesc =
+        catEntry &&
+        (!detectedCat || catEntry.categoria === effectiveCat) &&
+        catEntry.descripcion.length > cleanedModelText.length &&
+        cleanedModelText.length < 12
+          ? catEntry.descripcion
+          : cleanedModelText;
+
+      return {
+        source: "TEXTO_MODELO",
+        component: {
+          sku: nuevoSkuClean || origSkuClean || "REEMPLAZO",
+          descripcion: finalDesc,
+          seriales:
+            String(params.nuevoSerial || "").trim() ||
+            params.origComp?.seriales ||
+            "N/A",
+          categoria: effectiveCat,
+        },
+      };
+    }
+  }
+
+  // 2. Fallback por Nuevo SKU cuando existe en el catálogo oficial / MySQL
+  if (nuevoSkuClean && params.catalogLookup) {
+    const found = params.catalogLookup.get(nuevoSkuClean.toLowerCase());
+    if (
+      found &&
+      (skuChanged ||
+        (params.origComp &&
+          found.descripcion.toLowerCase() !==
+            params.origComp.descripcion.toLowerCase()))
+    ) {
+      return {
+        source: "CATALOGO_SKU",
+        component: {
+          sku: nuevoSkuClean,
+          descripcion: found.descripcion,
+          seriales:
+            String(params.nuevoSerial || "").trim() ||
+            params.origComp?.seriales ||
+            "N/A",
+          categoria:
+            found.categoria !== "NOTEBOOK"
+              ? found.categoria
+              : params.origComp?.categoria || "OTROS",
+        },
+      };
+    }
+  }
+
+  return null;
+}
+
+function findMatchingComponentIndex(
+  list: ComponenteMontaje[],
+  inc: Pick<
+    IncidenciaComponenteMontaje,
+    "sku" | "nuevoSku" | "categoria" | "descripcionComponente"
+  >,
+  fallbackCategory: ComponenteMontaje["categoria"]
+): number {
+  const incSku = String(inc.sku || "").trim().toLowerCase();
+  const incNewSku = String(inc.nuevoSku || "").trim().toLowerCase();
+  const incDesc = String(inc.descripcionComponente || "").trim().toLowerCase();
+  const targetCat =
+    inc.categoria && inc.categoria !== "OTROS" ? inc.categoria : fallbackCategory;
+
+  if (incDesc) {
+    const byExactDescAndSku = list.findIndex(
+      (c) =>
+        c.descripcion.trim().toLowerCase() === incDesc &&
+        (!incSku ||
+          c.sku.trim().toLowerCase() === incSku ||
+          (incNewSku && c.sku.trim().toLowerCase() === incNewSku))
+    );
+    if (byExactDescAndSku !== -1) return byExactDescAndSku;
+  }
+
+  if (incSku) {
+    const bySkuAndCat = list.findIndex(
+      (c) =>
+        c.sku.trim().toLowerCase() === incSku &&
+        (!targetCat || targetCat === "OTROS" || c.categoria === targetCat)
+    );
+    if (bySkuAndCat !== -1) return bySkuAndCat;
+  }
+
+  if (incNewSku) {
+    const byNewSkuAndCat = list.findIndex(
+      (c) =>
+        c.sku.trim().toLowerCase() === incNewSku &&
+        (!targetCat || targetCat === "OTROS" || c.categoria === targetCat)
+    );
+    if (byNewSkuAndCat !== -1) return byNewSkuAndCat;
+  }
+
+  if (targetCat && targetCat !== "OTROS") {
+    const byCat = list.findIndex((c) => c.categoria === targetCat);
+    if (byCat !== -1) return byCat;
+  }
+
+  return -1;
+}
+
+export interface AppliedReplacementMeta {
+  incId: string;
+  compIndex: number;
+  fromDescripcion: string;
+  toDescripcion: string;
+  categoria: ComponenteMontaje["categoria"];
+}
+
+/**
+ * Construye la lista efectiva de componentes de una orden aplicando en orden cronológico
+ * los reemplazos registrados en `incidenciasComponentes`.
+ */
+export function buildEffectiveOrderComponents(
+  baseComponentes: ComponenteMontaje[],
+  incidencias?: IncidenciaComponenteMontaje[],
+  catalogLookup?: CatalogSkuLookupMap
+): {
+  components: ComponenteMontaje[];
+  appliedReplacements: AppliedReplacementMeta[];
+} {
+  const working = baseComponentes.map((c) => ({ ...c }));
+  const appliedReplacements: AppliedReplacementMeta[] = [];
+
+  if (!Array.isArray(incidencias) || incidencias.length === 0) {
+    return { components: working, appliedReplacements };
+  }
+
+  for (const inc of incidencias) {
+    if (!inc) continue;
+    if (inc.tipo !== "CAMBIO_POR_FALLO" && inc.tipo !== "GOLPEADO_ROTO") {
+      continue;
+    }
+
+    const tempIdx = findMatchingComponentIndex(
+      working,
+      inc,
+      normalizeToCompCategoria(inc.categoria)
+    );
+    const origComp = tempIdx >= 0 ? working[tempIdx] : null;
+    const resolved = extractReplacementHardwareSpec({
+      origComp,
+      categoriaFallback: inc.categoria,
+      reemplazoText: inc.reemplazo,
+      nuevoSku: inc.nuevoSku,
+      nuevoSerial: inc.nuevoSerial,
+      catalogLookup,
+    });
+
+    if (!resolved) continue;
+
+    const matchIdx =
+      tempIdx >= 0
+        ? tempIdx
+        : findMatchingComponentIndex(working, inc, resolved.component.categoria);
+
+    if (matchIdx >= 0) {
+      const prevDesc = working[matchIdx].descripcion;
+      working[matchIdx] = resolved.component;
+      appliedReplacements.push({
+        incId: inc.id,
+        compIndex: matchIdx,
+        fromDescripcion: prevDesc,
+        toDescripcion: resolved.component.descripcion,
+        categoria: resolved.component.categoria,
+      });
+    } else if (resolved.component.categoria !== "OTROS") {
+      working.push(resolved.component);
+      appliedReplacements.push({
+        incId: inc.id,
+        compIndex: working.length - 1,
+        fromDescripcion: inc.descripcionComponente || "Componente agregado",
+        toDescripcion: resolved.component.descripcion,
+        categoria: resolved.component.categoria,
+      });
+    }
+  }
+
+  return { components: working, appliedReplacements };
+}
+
+function alertInvolvesCategory(
+  alert: AlertaCompatibilidad,
+  cat: ComponenteMontaje["categoria"]
+): boolean {
+  const t = alert.titulo.toUpperCase();
+  if (cat === "PROCESADOR") {
+    return (
+      t.includes("SOCKET") ||
+      t.includes("RAM CON PROCESADOR") ||
+      t.includes("VRM") ||
+      t.includes("CUELLO DE BOTELLA")
+    );
+  }
+  if (cat === "PLACA_MADRE") {
+    return (
+      t.includes("SOCKET") ||
+      t.includes("GENERACIÓN DE RAM") ||
+      t.includes("STICKS DE RAM") ||
+      t.includes("PLACA MADRE") ||
+      t.includes("VRM")
+    );
+  }
+  if (cat === "RAM") {
+    return t.includes("RAM");
+  }
+  if (cat === "GPU") {
+    return (
+      t.includes("FUENTE") ||
+      t.includes("CONSUMO") ||
+      t.includes("CUELLO DE BOTELLA") ||
+      t.includes("VIDEO")
+    );
+  }
+  if (cat === "FUENTE") {
+    return t.includes("FUENTE") || t.includes("CONSUMO");
+  }
+  if (cat === "REFRIGERACION") {
+    return t.includes("COOLER") || t.includes("RADIADOR") || t.includes("VENTILADOR");
+  }
+  if (cat === "GABINETE") {
+    return (
+      t.includes("GABINETE") ||
+      t.includes("RADIADOR") ||
+      t.includes("FUENTE DE KIT") ||
+      t.includes("CONSUMO DEL EQUIPO")
+    );
+  }
+  return alert.categoriaTarget === cat;
+}
+
+export interface EvaluacionCambioIncidencia {
+  resolvedReplacement: ResolvedReplacementSpec | null;
+  enrichedReplacement: HardwarePresupuestoItem | null;
+  resultadoConCambio: ResultadoCompatibilidad;
+  erroresDelCambio: AlertaCompatibilidad[];
+  warningsDelCambio: AlertaCompatibilidad[];
+}
+
+/**
+ * Evalúa si un reemplazo puntual (en borrador o ya guardado en una incidencia)
+ * introduce errores físicos, eléctricos o térmicos de compatibilidad con el resto de la orden.
+ */
+export function evaluarCambioComponenteEnOrden(params: {
+  componentesPrevios: ComponenteMontaje[];
+  compIndex: number; // -1 si es GENERAL o búsqueda automática
+  origComp?: ComponenteMontaje | null;
+  categoriaFallback?: string | null;
+  reemplazoText?: string | null;
+  nuevoSku?: string | null;
+  nuevoSerial?: string | null;
+  catalogLookup?: CatalogSkuLookupMap;
+}): EvaluacionCambioIncidencia {
+  const beforeEnriched = params.componentesPrevios.map((c) => enriquecerComponente(c));
+  const beforeResult = verificarCompatibilidadPC(beforeEnriched);
+
+  const origComp =
+    params.origComp ??
+    (params.compIndex >= 0 && params.compIndex < params.componentesPrevios.length
+      ? params.componentesPrevios[params.compIndex]
+      : null);
+
+  const resolved = extractReplacementHardwareSpec({
+    origComp,
+    categoriaFallback: params.categoriaFallback,
+    reemplazoText: params.reemplazoText,
+    nuevoSku: params.nuevoSku,
+    nuevoSerial: params.nuevoSerial,
+    catalogLookup: params.catalogLookup,
+  });
+
+  if (!resolved) {
+    return {
+      resolvedReplacement: null,
+      enrichedReplacement: null,
+      resultadoConCambio: beforeResult,
+      erroresDelCambio: [],
+      warningsDelCambio: [],
+    };
+  }
+
+  const afterList = params.componentesPrevios.map((c) => ({ ...c }));
+  let targetIdx = params.compIndex;
+  if (targetIdx < 0 || targetIdx >= afterList.length) {
+    targetIdx = afterList.findIndex((c) => c.categoria === resolved.component.categoria);
+  }
+  if (targetIdx >= 0 && targetIdx < afterList.length) {
+    afterList[targetIdx] = resolved.component;
+  } else {
+    afterList.push(resolved.component);
+  }
+
+  const enrichedReplacement = enriquecerComponente(resolved.component);
+  const afterEnriched = afterList.map((c) => enriquecerComponente(c));
+  const afterResult = verificarCompatibilidadPC(afterEnriched);
+
+  const beforeKeys = new Set(
+    beforeResult.alertas.map((a) => `${a.tipo}:::${a.titulo}:::${a.detalle}`)
+  );
+  const beforeTitles = new Set(beforeResult.alertas.map((a) => `${a.tipo}:::${a.titulo}`));
+
+  const targetCat = resolved.component.categoria;
+
+  const erroresDelCambio = afterResult.alertas.filter((a) => {
+    if (a.tipo !== "ERROR") return false;
+    const isNewExact = !beforeKeys.has(`${a.tipo}:::${a.titulo}:::${a.detalle}`);
+    const isNewTitle = !beforeTitles.has(`${a.tipo}:::${a.titulo}`);
+    const isMissingVideoOrCooler =
+      a.titulo.includes("Sin Salida de Video") ||
+      a.titulo.includes("SIN Cooler de Fábrica");
+    if (isMissingVideoOrCooler) {
+      return isNewTitle;
+    }
+    return isNewExact || alertInvolvesCategory(a, targetCat);
+  });
+
+  const warningsDelCambio = afterResult.alertas.filter((a) => {
+    if (a.tipo !== "WARNING") return false;
+    const isNewExact = !beforeKeys.has(`${a.tipo}:::${a.titulo}:::${a.detalle}`);
+    return isNewExact || alertInvolvesCategory(a, targetCat);
+  });
+
+  return {
+    resolvedReplacement: resolved,
+    enrichedReplacement,
+    resultadoConCambio: afterResult,
+    erroresDelCambio,
+    warningsDelCambio,
+  };
+}

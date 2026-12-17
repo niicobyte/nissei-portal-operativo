@@ -37,10 +37,15 @@ import {
   ChevronUp,
   PackageCheck,
   Clock,
+  ShieldCheck,
+  ShieldAlert,
+  Zap,
 } from "lucide-react";
 import {
   getStoredMontajes,
   fetchMontajesFromMySQL,
+  getStoredSkuCatalog,
+  fetchSkuCatalogFromMySQL,
   updateMontajeStage,
   updateMontajeTecnico,
   updateMontajeEstado,
@@ -61,9 +66,19 @@ import {
   IncidenciaMediaAttachment,
   TipoIncidenciaComponente,
   ComponenteMontaje,
+  SkuCatalogItem,
 } from "@/data/montajesData";
 import { getActiveUser } from "@/data/authData";
-import { detectRamKitInfo } from "@/data/compatibilidadPcData";
+import {
+  CATALOGO_PRESUPUESTO_OFICIAL,
+  detectRamKitInfo,
+  enriquecerComponente,
+  verificarCompatibilidadPC,
+  buildEffectiveOrderComponents,
+  evaluarCambioComponenteEnOrden,
+  CatalogSkuLookupMap,
+  EvaluacionCambioIncidencia,
+} from "@/data/compatibilidadPcData";
 import { consumeCloudSyncWarning } from "@/lib/cloudSync";
 import { useLiveDataSync } from "@/lib/liveSync";
 import {
@@ -437,6 +452,8 @@ export default function TecnicosDashboardPage() {
   const [incActualizarPieza, setIncActualizarPieza] = useState(false);
   const [incNuevoSku, setIncNuevoSku] = useState("");
   const [incNuevoSerial, setIncNuevoSerial] = useState("");
+  const [incForceIncompatible, setIncForceIncompatible] = useState(false);
+  const [skuCatalog, setSkuCatalog] = useState<SkuCatalogItem[]>([]);
   const [incPendingMedia, setIncPendingMedia] = useState<PendingIncidenciaMedia[]>([]);
   const [isProcessingMedia, setIsProcessingMedia] = useState(false);
   const [mediaViewerState, setMediaViewerState] = useState<{
@@ -469,6 +486,12 @@ export default function TecnicosDashboardPage() {
 
     const loadedMontajes = getStoredMontajes();
     setMontajes(loadedMontajes);
+    setSkuCatalog(getStoredSkuCatalog());
+    fetchSkuCatalogFromMySQL()
+      .then((cat) => {
+        if (Array.isArray(cat) && cat.length > 0) setSkuCatalog(cat);
+      })
+      .catch(() => {});
 
     const draft = loadWorkDraft<{
       searchTerm?: string;
@@ -616,10 +639,194 @@ export default function TecnicosDashboardPage() {
         setIncActualizarPieza(false);
         setIncNuevoSku("");
         setIncNuevoSerial("");
+        setIncForceIncompatible(false);
         setIncPendingMedia([]);
       }
     }
   }, [selectedOrderForDetail]);
+
+  useEffect(() => {
+    setIncForceIncompatible(false);
+  }, [incCompKey, incTipo, incReemplazo, incNuevoSku]);
+
+  // Mapa unificado de SKUs conocidos (Catálogo Oficial + MySQL catalogo_sku + Órdenes de taller)
+  const catalogLookup = useMemo<CatalogSkuLookupMap>(() => {
+    const map: CatalogSkuLookupMap = new Map();
+    for (const item of CATALOGO_PRESUPUESTO_OFICIAL) {
+      if (item.sku && item.descripcion) {
+        map.set(item.sku.trim().toLowerCase(), {
+          descripcion: item.descripcion,
+          categoria: item.categoria,
+        });
+      }
+    }
+    for (const item of skuCatalog) {
+      if (item.sku && item.descripcion) {
+        map.set(item.sku.trim().toLowerCase(), {
+          descripcion: item.descripcion,
+          categoria: item.categoria,
+        });
+      }
+    }
+    for (const ord of montajes) {
+      for (const c of ord.componentes || []) {
+        if (c.sku && c.descripcion && !map.has(c.sku.trim().toLowerCase())) {
+          map.set(c.sku.trim().toLowerCase(), {
+            descripcion: c.descripcion,
+            categoria: c.categoria,
+          });
+        }
+      }
+    }
+    return map;
+  }, [skuCatalog, montajes]);
+
+  // Evaluación del Escudo de Compatibilidad sobre la orden seleccionada + incidencias guardadas + borrador actual
+  const detailCompatibilityBundle = useMemo(() => {
+    if (!selectedOrderForDetail || selectedOrderForDetail.tipo_servicio !== "Montaje") {
+      return null;
+    }
+
+    const savedIncs = selectedOrderForDetail.incidenciasComponentes || [];
+    const savedConflictsMap = new Map<string, EvaluacionCambioIncidencia>();
+    let runningComponents = selectedOrderForDetail.componentes.map((c) => ({ ...c }));
+
+    for (const inc of savedIncs) {
+      if (!inc) continue;
+      if (inc.tipo === "CAMBIO_POR_FALLO" || inc.tipo === "GOLPEADO_ROTO") {
+        const evalRes = evaluarCambioComponenteEnOrden({
+          componentesPrevios: runningComponents,
+          compIndex: -1,
+          origComp: inc.descripcionComponente
+            ? {
+                sku: inc.sku || "",
+                descripcion: inc.descripcionComponente,
+                seriales: "N/A",
+                categoria: (inc.categoria as ComponenteMontaje["categoria"]) || "OTROS",
+              }
+            : null,
+          categoriaFallback: inc.categoria,
+          reemplazoText: inc.reemplazo,
+          nuevoSku: inc.nuevoSku,
+          nuevoSerial: inc.nuevoSerial,
+          catalogLookup,
+        });
+        savedConflictsMap.set(inc.id, evalRes);
+
+        if (evalRes.resolvedReplacement) {
+          const stepBuild = buildEffectiveOrderComponents(runningComponents, [inc], catalogLookup);
+          runningComponents = stepBuild.components;
+        }
+      }
+    }
+
+    const effectiveBuild = buildEffectiveOrderComponents(
+      selectedOrderForDetail.componentes,
+      savedIncs,
+      catalogLookup
+    );
+    const effectiveEnriched = effectiveBuild.components.map((c) => enriquecerComponente(c));
+    const effectiveResult = verificarCompatibilidadPC(effectiveEnriched);
+
+    const allowsDraftReplacement =
+      incTipo === "CAMBIO_POR_FALLO" || incTipo === "GOLPEADO_ROTO";
+    const hasDraftInput = Boolean(incReemplazo.trim() || incNuevoSku.trim());
+    const draftCompIdx = incCompKey === "GENERAL" ? -1 : parseInt(incCompKey, 10);
+    const draftOrigComp =
+      draftCompIdx >= 0 && draftCompIdx < effectiveBuild.components.length
+        ? effectiveBuild.components[draftCompIdx]
+        : draftCompIdx >= 0 && draftCompIdx < selectedOrderForDetail.componentes.length
+        ? selectedOrderForDetail.componentes[draftCompIdx]
+        : null;
+
+    const draftEval =
+      allowsDraftReplacement && hasDraftInput
+        ? evaluarCambioComponenteEnOrden({
+            componentesPrevios: effectiveBuild.components,
+            compIndex: draftCompIdx,
+            origComp: draftOrigComp,
+            categoriaFallback: draftOrigComp?.categoria || "OTROS",
+            reemplazoText: incReemplazo,
+            nuevoSku: incNuevoSku,
+            nuevoSerial: incNuevoSerial,
+            catalogLookup,
+          })
+        : null;
+
+    const matchedNewSkuEntry = incNuevoSku.trim()
+      ? catalogLookup.get(incNuevoSku.trim().toLowerCase()) || null
+      : null;
+
+    const targetSuggestCat = draftOrigComp?.categoria;
+    const replacementSuggestions: Array<{ sku: string; descripcion: string; categoria: string }> = [];
+    const seenDescs = new Set<string>();
+    for (const [skuKey, val] of catalogLookup.entries()) {
+      if (val.categoria === "NOTEBOOK") continue;
+      if (targetSuggestCat && targetSuggestCat !== "OTROS" && val.categoria !== targetSuggestCat) {
+        continue;
+      }
+      const normDesc = val.descripcion.trim().toUpperCase();
+      if (seenDescs.has(normDesc)) continue;
+      seenDescs.add(normDesc);
+      replacementSuggestions.push({
+        sku: skuKey.toUpperCase(),
+        descripcion: val.descripcion,
+        categoria: val.categoria,
+      });
+      if (replacementSuggestions.length >= 60) break;
+    }
+
+    return {
+      effectiveBuild,
+      effectiveEnriched,
+      effectiveResult,
+      savedConflictsMap,
+      draftEval,
+      matchedNewSkuEntry,
+      replacementSuggestions,
+    };
+  }, [
+    selectedOrderForDetail,
+    catalogLookup,
+    incTipo,
+    incCompKey,
+    incReemplazo,
+    incNuevoSku,
+    incNuevoSerial,
+  ]);
+
+  const countOrderIncidenciaConflicts = (order: OrdenMontajeReal): number => {
+    if (order.tipo_servicio !== "Montaje") return 0;
+    const incs = order.incidenciasComponentes;
+    if (!incs || incs.length === 0) return 0;
+    let running = order.componentes.map((c) => ({ ...c }));
+    let totalConflictErrors = 0;
+    for (const inc of incs) {
+      if (!inc || (inc.tipo !== "CAMBIO_POR_FALLO" && inc.tipo !== "GOLPEADO_ROTO")) continue;
+      const ev = evaluarCambioComponenteEnOrden({
+        componentesPrevios: running,
+        compIndex: -1,
+        origComp: inc.descripcionComponente
+          ? {
+              sku: inc.sku || "",
+              descripcion: inc.descripcionComponente,
+              seriales: "N/A",
+              categoria: (inc.categoria as ComponenteMontaje["categoria"]) || "OTROS",
+            }
+          : null,
+        categoriaFallback: inc.categoria,
+        reemplazoText: inc.reemplazo,
+        nuevoSku: inc.nuevoSku,
+        nuevoSerial: inc.nuevoSerial,
+        catalogLookup,
+      });
+      totalConflictErrors += ev.erroresDelCambio.length;
+      if (ev.resolvedReplacement) {
+        running = buildEffectiveOrderComponents(running, [inc], catalogLookup).components;
+      }
+    }
+    return totalConflictErrors;
+  };
 
   useEffect(() => {
     if (selectedOrderForDetail) {
@@ -853,6 +1060,18 @@ export default function TecnicosDashboardPage() {
     let updatedComponentes: ComponenteMontaje[] | undefined;
     const allowsReplacement =
       incTipo === "CAMBIO_POR_FALLO" || incTipo === "GOLPEADO_ROTO";
+    if (
+      allowsReplacement &&
+      detailCompatibilityBundle?.draftEval &&
+      detailCompatibilityBundle.draftEval.erroresDelCambio.length > 0 &&
+      !incForceIncompatible
+    ) {
+      showToast(
+        "Incompatibilidad crítica detectada en la pieza de reemplazo. Corrija el modelo o marque la confirmación técnica para guardar."
+      );
+      return;
+    }
+
     const nuevoSkuClean = incNuevoSku.trim();
     const nuevoSerialClean = incNuevoSerial.trim();
     if (comp && allowsReplacement && incActualizarPieza && (nuevoSkuClean || nuevoSerialClean)) {
@@ -944,6 +1163,7 @@ export default function TecnicosDashboardPage() {
       setIncActualizarPieza(false);
       setIncNuevoSku("");
       setIncNuevoSerial("");
+      setIncForceIncompatible(false);
       setIncPendingMedia([]);
       showToast("Incidencia técnica guardada en la orden.");
     } finally {
@@ -1813,6 +2033,21 @@ export default function TecnicosDashboardPage() {
                               : "incidencias"}
                           </button>
                         )}
+                      {(() => {
+                        const conflictCount = countOrderIncidenciaConflicts(order);
+                        if (conflictCount <= 0) return null;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedOrderForDetail(order)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#E76F51] border border-black text-white text-[10px] font-mono font-extrabold shadow-[1px_1px_0px_#000] hover:bg-[#d65f41] cursor-pointer transition-colors"
+                            title="Se detectó incompatibilidad de hardware en un cambio/incidencia de esta orden"
+                          >
+                            <ShieldAlert className="w-3 h-3" />
+                            Incompatibilidad ({conflictCount})
+                          </button>
+                        );
+                      })()}
                     </div>
                   </td>
 
@@ -2418,6 +2653,242 @@ export default function TecnicosDashboardPage() {
                       </p>
                     </div>
                   )}
+
+                  {/* Escudo de Compatibilidad del Ensamble (Orden + Cambios de Taller) */}
+                  {detailCompatibilityBundle && (() => {
+                    const activeResult =
+                      detailCompatibilityBundle.draftEval?.resolvedReplacement
+                        ? detailCompatibilityBundle.draftEval.resultadoConCambio
+                        : detailCompatibilityBundle.effectiveResult;
+                    const activeItems =
+                      detailCompatibilityBundle.draftEval?.resolvedReplacement &&
+                      detailCompatibilityBundle.draftEval.enrichedReplacement
+                        ? (() => {
+                            const draftCompIdx =
+                              incCompKey === "GENERAL" ? -1 : parseInt(incCompKey, 10);
+                            const clone = [...detailCompatibilityBundle.effectiveEnriched];
+                            const rep = detailCompatibilityBundle.draftEval!.enrichedReplacement!;
+                            const idx =
+                              draftCompIdx >= 0 && draftCompIdx < clone.length
+                                ? draftCompIdx
+                                : clone.findIndex((c) => c.categoria === rep.categoria);
+                            if (idx >= 0) clone[idx] = rep;
+                            else clone.push(rep);
+                            return clone;
+                          })()
+                        : detailCompatibilityBundle.effectiveEnriched;
+
+                    const cpuItem = activeItems.find((i) => i.categoria === "PROCESADOR");
+                    const mbItem = activeItems.find((i) => i.categoria === "PLACA_MADRE");
+                    const ramItems = activeItems.filter((i) => i.categoria === "RAM");
+                    const criticalErrors = activeResult.alertas.filter((a) => a.tipo === "ERROR");
+                    const techWarnings = activeResult.alertas.filter((a) => a.tipo === "WARNING");
+                    const socketMismatch = Boolean(
+                      cpuItem?.socket &&
+                        mbItem?.socket &&
+                        cpuItem.socket !== "UNIVERSAL" &&
+                        mbItem.socket !== "UNIVERSAL" &&
+                        cpuItem.socket !== mbItem.socket
+                    );
+                    const ramError = criticalErrors.some((a) =>
+                      a.titulo.toUpperCase().includes("RAM")
+                    );
+                    const powerOrCaseError = criticalErrors.some((a) => {
+                      const t = a.titulo.toUpperCase();
+                      return (
+                        t.includes("FUENTE") ||
+                        t.includes("CONSUMO") ||
+                        t.includes("GABINETE") ||
+                        t.includes("RADIADOR") ||
+                        t.includes("COOLER")
+                      );
+                    });
+                    const appliedCount =
+                      detailCompatibilityBundle.effectiveBuild.appliedReplacements.length;
+                    const isPreviewingDraft = Boolean(
+                      detailCompatibilityBundle.draftEval?.resolvedReplacement
+                    );
+
+                    return (
+                      <div
+                        className={`border-2 border-black rounded-lg p-2.5 shadow-[2px_2px_0px_#000] space-y-2 ${
+                          criticalErrors.length > 0
+                            ? "bg-[#FFF1EE]"
+                            : techWarnings.length > 0
+                            ? "bg-[#FFF9E2]"
+                            : "bg-[#EFFAF8]"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <div
+                              className={`w-6 h-6 rounded-md border-2 border-black flex items-center justify-center shrink-0 shadow-[1px_1px_0px_#000] ${
+                                criticalErrors.length > 0
+                                  ? "bg-[#E76F51] text-white"
+                                  : techWarnings.length > 0
+                                  ? "bg-[#FFD23F] text-black"
+                                  : "bg-[#2A9D8F] text-white"
+                              }`}
+                            >
+                              {criticalErrors.length > 0 ? (
+                                <ShieldAlert className="w-3.5 h-3.5" />
+                              ) : (
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-[11.5px] font-heading font-extrabold text-black">
+                                  Escudo de Compatibilidad de Ensamble
+                                </span>
+                                <span className="text-[9.5px] font-mono font-bold px-1.5 py-0.2 rounded-full bg-white border border-black text-black">
+                                  Motor Armar-PC
+                                </span>
+                              </div>
+                              {(appliedCount > 0 || isPreviewingDraft) && (
+                                <span className="block text-[10px] font-mono font-semibold text-neutral-700">
+                                  {isPreviewingDraft
+                                    ? "Simulando compatibilidad en vivo con el reemplazo escrito..."
+                                    : `Evaluando orden con ${appliedCount} reemplazo(s) registrado(s) en taller`}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-white border border-black text-black">
+                              <Zap className="w-2.5 h-2.5 text-black" />
+                              ~{activeResult.consumoTotalWatts}W · Rec. {activeResult.fuenteRecomendadaWatts}W+
+                            </span>
+                            <span
+                              className={`text-[10px] font-mono font-extrabold px-2 py-0.5 rounded-full border border-black shadow-[1px_1px_0px_#000] ${
+                                criticalErrors.length > 0
+                                  ? "bg-[#E76F51] text-white"
+                                  : techWarnings.length > 0
+                                  ? "bg-[#FFD23F] text-black"
+                                  : "bg-[#2A9D8F] text-white"
+                              }`}
+                            >
+                              {criticalErrors.length > 0
+                                ? `${criticalErrors.length} Incompatibilidad(es)`
+                                : techWarnings.length > 0
+                                ? `${techWarnings.length} Advertencia(s)`
+                                : "Compatible ✓"}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Resumen rápido en 4 casillas técnicas */}
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px] font-mono">
+                          <div
+                            className={`px-2 py-1 rounded border ${
+                              socketMismatch
+                                ? "border-[#E76F51] bg-white text-[#9E2A15] font-extrabold"
+                                : "border-black/25 bg-white/90 text-neutral-800 font-semibold"
+                            }`}
+                          >
+                            <span className="block text-[9px] uppercase text-neutral-500 font-bold">
+                              Socket CPU/Placa
+                            </span>
+                            <span>
+                              {cpuItem?.socket && mbItem?.socket
+                                ? socketMismatch
+                                  ? `${cpuItem.socket} ≠ ${mbItem.socket}`
+                                  : `${cpuItem.socket} ✓`
+                                : cpuItem?.socket || mbItem?.socket || "Pendiente"}
+                            </span>
+                          </div>
+
+                          <div
+                            className={`px-2 py-1 rounded border ${
+                              ramError
+                                ? "border-[#E76F51] bg-white text-[#9E2A15] font-extrabold"
+                                : "border-black/25 bg-white/90 text-neutral-800 font-semibold"
+                            }`}
+                          >
+                            <span className="block text-[9px] uppercase text-neutral-500 font-bold">
+                              Generación RAM
+                            </span>
+                            <span>
+                              {ramItems.length > 0
+                                ? ramError
+                                  ? `${ramItems[0].ramType || "RAM"} Conflicto`
+                                  : `${ramItems[0].ramType || "RAM"} ✓`
+                                : "Falta RAM"}
+                            </span>
+                          </div>
+
+                          <div
+                            className={`px-2 py-1 rounded border ${
+                              !activeResult.tieneVideo && cpuItem
+                                ? "border-[#E76F51] bg-white text-[#9E2A15] font-extrabold"
+                                : "border-black/25 bg-white/90 text-neutral-800 font-semibold"
+                            }`}
+                          >
+                            <span className="block text-[9px] uppercase text-neutral-500 font-bold">
+                              Salida de Video
+                            </span>
+                            <span>
+                              {activeResult.tieneVideo
+                                ? "Con Video ✓"
+                                : cpuItem
+                                ? "Sin Video (s/iGPU)"
+                                : "Pendiente"}
+                            </span>
+                          </div>
+
+                          <div
+                            className={`px-2 py-1 rounded border ${
+                              powerOrCaseError
+                                ? "border-[#E76F51] bg-white text-[#9E2A15] font-extrabold"
+                                : "border-black/25 bg-white/90 text-neutral-800 font-semibold"
+                            }`}
+                          >
+                            <span className="block text-[9px] uppercase text-neutral-500 font-bold">
+                              Chasis &amp; Energía
+                            </span>
+                            <span>
+                              {powerOrCaseError ? "Revisar límite" : "Verificado ✓"}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Detalle de errores críticos o advertencias */}
+                        {(criticalErrors.length > 0 || techWarnings.length > 0) && (
+                          <div className="space-y-1.5 pt-0.5">
+                            {criticalErrors.map((err, idx) => (
+                              <div
+                                key={`err-${idx}`}
+                                className="bg-white border-2 border-[#E76F51] rounded-md p-2 text-[11px] leading-snug"
+                              >
+                                <div className="font-heading font-extrabold text-[#9E2A15] flex items-center gap-1">
+                                  <AlertCircle className="w-3.5 h-3.5 text-[#E76F51] shrink-0" />
+                                  <span>{err.titulo}</span>
+                                </div>
+                                <p className="text-neutral-800 font-medium mt-0.5">
+                                  {err.detalle}
+                                </p>
+                              </div>
+                            ))}
+                            {techWarnings.map((warn, idx) => (
+                              <div
+                                key={`warn-${idx}`}
+                                className="bg-white border border-black/40 rounded-md p-2 text-[11px] leading-snug"
+                              >
+                                <div className="font-heading font-extrabold text-amber-900 flex items-center gap-1">
+                                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                  <span>{warn.titulo}</span>
+                                </div>
+                                <p className="text-neutral-800 font-medium mt-0.5">
+                                  {warn.detalle}
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* COLUMNA DERECHA: Incidencias, Fallos, Cambios o Ajustes Técnicos en Taller */}
@@ -2634,11 +3105,25 @@ export default function TecnicosDashboardPage() {
                           </label>
                           <input
                             type="text"
+                            list="inc-reemplazo-catalog-list"
                             value={incReemplazo}
                             onChange={(e) => setIncReemplazo(e.target.value.replace(/\r?\n/g, " "))}
-                            placeholder="Ej: Mismo modelo nuevo sellado / Asus Dual RTX 3050..."
+                            placeholder="Ej: Mismo modelo nuevo sellado / CPU AMD AM4 Ryzen 7 5700G..."
                             className="w-full px-2.5 py-1.5 text-xs bg-[#FFFDF9] border-2 border-black rounded-md font-medium text-black placeholder:text-neutral-400 focus:outline-none focus:bg-white"
                           />
+                          {detailCompatibilityBundle &&
+                            detailCompatibilityBundle.replacementSuggestions.length > 0 && (
+                              <datalist id="inc-reemplazo-catalog-list">
+                                {detailCompatibilityBundle.replacementSuggestions.map((sug) => (
+                                  <option
+                                    key={`${sug.sku}-${sug.descripcion}`}
+                                    value={sug.descripcion}
+                                  >
+                                    {`SKU ${sug.sku} · [${sug.categoria}]`}
+                                  </option>
+                                ))}
+                              </datalist>
+                            )}
                         </div>
 
                         {incCompKey !== "GENERAL" && (
@@ -2654,32 +3139,172 @@ export default function TecnicosDashboardPage() {
                               Actualizar SKU / Serial del componente reemplazado en la orden
                             </label>
                             {incActualizarPieza && (
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                <input
-                                  type="text"
-                                  value={incNuevoSku}
-                                  onChange={(e) => setIncNuevoSku(e.target.value.replace(/\r?\n/g, ""))}
-                                  placeholder="Nuevo SKU (si cambió)"
-                                  className="w-full px-2.5 py-1 text-xs font-mono bg-[#FFFDF9] border-2 border-black rounded-md text-black placeholder:text-neutral-400"
-                                />
-                                <input
-                                  type="text"
-                                  value={incNuevoSerial}
-                                  onChange={(e) => setIncNuevoSerial(e.target.value.replace(/\r?\n/g, ""))}
-                                  placeholder="Nuevo Serial / S/N físico"
-                                  className="w-full px-2.5 py-1 text-xs font-mono bg-[#FFFDF9] border-2 border-black rounded-md text-black placeholder:text-neutral-400"
-                                />
+                              <div className="space-y-1">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  <input
+                                    type="text"
+                                    value={incNuevoSku}
+                                    onChange={(e) => setIncNuevoSku(e.target.value.replace(/\r?\n/g, ""))}
+                                    placeholder="Nuevo SKU (si cambió)"
+                                    className="w-full px-2.5 py-1 text-xs font-mono bg-[#FFFDF9] border-2 border-black rounded-md text-black placeholder:text-neutral-400"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={incNuevoSerial}
+                                    onChange={(e) => setIncNuevoSerial(e.target.value.replace(/\r?\n/g, ""))}
+                                    placeholder="Nuevo Serial / S/N físico"
+                                    className="w-full px-2.5 py-1 text-xs font-mono bg-[#FFFDF9] border-2 border-black rounded-md text-black placeholder:text-neutral-400"
+                                  />
+                                </div>
+                                {detailCompatibilityBundle?.matchedNewSkuEntry && (
+                                  <div className="flex items-center justify-between gap-2 flex-wrap text-[10.5px] font-mono bg-[#FAF6EE] border border-black/30 rounded px-2 py-1">
+                                    <span className="text-neutral-800 truncate">
+                                      SKU {incNuevoSku.trim()}:{" "}
+                                      <strong>
+                                        {detailCompatibilityBundle.matchedNewSkuEntry.descripcion}
+                                      </strong>
+                                    </span>
+                                    {incReemplazo.trim().toLowerCase() !==
+                                      detailCompatibilityBundle.matchedNewSkuEntry.descripcion
+                                        .trim()
+                                        .toLowerCase() && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setIncReemplazo(
+                                            detailCompatibilityBundle.matchedNewSkuEntry!.descripcion
+                                          )
+                                        }
+                                        className="px-1.5 py-0.5 rounded bg-[#FFD23F] border border-black text-[10px] font-bold text-black cursor-pointer shrink-0 hover:bg-yellow-400"
+                                      >
+                                        Usar este modelo
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
                               </div>
                             )}
                           </div>
                         )}
+
+                        {/* Verificación en vivo del Motor de Compatibilidad sobre la pieza de reemplazo */}
+                        {detailCompatibilityBundle?.draftEval?.resolvedReplacement && (() => {
+                          const dEval = detailCompatibilityBundle.draftEval!;
+                          const repItem = dEval.enrichedReplacement;
+                          if (dEval.erroresDelCambio.length > 0) {
+                            return (
+                              <div className="bg-[#FFF1EE] border-2 border-[#E76F51] rounded-md p-2.5 space-y-2 shadow-[2px_2px_0px_#E76F51]">
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                  <div className="flex items-center gap-1.5 text-[#9E2A15] font-heading font-extrabold text-xs">
+                                    <ShieldAlert className="w-4 h-4 text-[#E76F51] shrink-0" />
+                                    <span>
+                                      Incompatibilidad detectada en el reemplazo (
+                                      {dEval.erroresDelCambio.length})
+                                    </span>
+                                  </div>
+                                  {repItem && (
+                                    <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-white border border-[#E76F51] text-[#9E2A15]">
+                                      {[
+                                        repItem.categoria,
+                                        repItem.socket && repItem.socket !== "UNIVERSAL"
+                                          ? repItem.socket
+                                          : null,
+                                        repItem.ramType && repItem.ramType !== "UNIVERSAL"
+                                          ? repItem.ramType
+                                          : null,
+                                      ]
+                                        .filter(Boolean)
+                                        .join(" · ")}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="space-y-1.5">
+                                  {dEval.erroresDelCambio.map((err, idx) => (
+                                    <div
+                                      key={idx}
+                                      className="bg-white border border-[#E76F51] rounded p-1.5 text-[11px] leading-snug"
+                                    >
+                                      <strong className="text-[#9E2A15] block font-bold">
+                                        • {err.titulo}
+                                      </strong>
+                                      <span className="text-neutral-800">{err.detalle}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                                <label className="flex items-start gap-1.5 pt-0.5 text-[11px] font-bold text-[#9E2A15] cursor-pointer select-none">
+                                  <input
+                                    type="checkbox"
+                                    checked={incForceIncompatible}
+                                    onChange={(e) => setIncForceIncompatible(e.target.checked)}
+                                    className="w-3.5 h-3.5 mt-0.5 accent-[#E76F51] cursor-pointer shrink-0"
+                                  />
+                                  <span>
+                                    Confirmar y guardar igualmente bajo responsabilidad técnica (forzar registro con incompatibilidad)
+                                  </span>
+                                </label>
+                              </div>
+                            );
+                          }
+
+                          if (dEval.warningsDelCambio.length > 0) {
+                            return (
+                              <div className="bg-[#FFF9E2] border-2 border-black rounded-md p-2 space-y-1">
+                                <div className="flex items-center gap-1.5 text-amber-900 font-heading font-extrabold text-[11px]">
+                                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                  <span>
+                                    Compatible físicamente · {dEval.warningsDelCambio.length} advertencia(s) técnica(s)
+                                  </span>
+                                </div>
+                                {dEval.warningsDelCambio.map((w, idx) => (
+                                  <p key={idx} className="text-[10.5px] text-neutral-800 leading-snug">
+                                    <strong>• {w.titulo}:</strong> {w.detalle}
+                                  </p>
+                                ))}
+                              </div>
+                            );
+                          }
+
+                          return (
+                            <div className="bg-[#EFFAF8] border-2 border-[#2A9D8F] rounded-md px-2.5 py-1.5 flex items-center justify-between gap-2 flex-wrap">
+                              <div className="flex items-center gap-1.5 text-[#17635A] text-[11px] font-heading font-extrabold">
+                                <ShieldCheck className="w-3.5 h-3.5 text-[#2A9D8F] shrink-0" />
+                                <span>
+                                  Reemplazo compatible con los componentes de la orden
+                                </span>
+                              </div>
+                              {repItem && (
+                                <span className="text-[10px] font-mono font-bold text-[#17635A]">
+                                  {[
+                                    repItem.socket && repItem.socket !== "UNIVERSAL"
+                                      ? repItem.socket
+                                      : null,
+                                    repItem.ramType && repItem.ramType !== "UNIVERSAL"
+                                      ? repItem.ramType
+                                      : null,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     )}
 
                     <div className="flex justify-end">
                       <button
                         type="button"
-                        disabled={isSavingIncidencia || !incDetalle.trim()}
+                        disabled={
+                          isSavingIncidencia ||
+                          !incDetalle.trim() ||
+                          ((incTipo === "CAMBIO_POR_FALLO" || incTipo === "GOLPEADO_ROTO") &&
+                            Boolean(
+                              detailCompatibilityBundle?.draftEval &&
+                                detailCompatibilityBundle.draftEval.erroresDelCambio.length > 0 &&
+                                !incForceIncompatible
+                            ))
+                        }
                         onClick={() => void handleRegistrarIncidencia()}
                         className="px-3 py-1.5 bg-black hover:bg-neutral-800 disabled:opacity-45 text-[#FFD23F] text-xs font-heading font-extrabold rounded-md border-2 border-black shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer transition-all"
                       >
@@ -2709,12 +3334,31 @@ export default function TecnicosDashboardPage() {
                               : inc.tipo === "AJUSTE_PARA_FUNCIONAR"
                               ? "Ajuste Técnico"
                               : "Falla Detectada";
+                          const savedEval =
+                            detailCompatibilityBundle?.savedConflictsMap.get(inc.id) || null;
+                          const hasSavedCompatErrors = Boolean(
+                            savedEval && savedEval.erroresDelCambio.length > 0
+                          );
+                          const hasSavedCompatWarnings = Boolean(
+                            savedEval &&
+                              savedEval.erroresDelCambio.length === 0 &&
+                              savedEval.warningsDelCambio.length > 0
+                          );
+                          const isVerifiedCompatibleSwap = Boolean(
+                            savedEval?.resolvedReplacement &&
+                              savedEval.erroresDelCambio.length === 0 &&
+                              savedEval.warningsDelCambio.length === 0
+                          );
                           return (
                             <div
                               key={inc.id}
-                              className="bg-white border-2 border-black rounded-md p-2 text-xs flex items-start justify-between gap-2 shadow-[1px_1px_0px_#000]"
+                              className={`border-2 rounded-md p-2 text-xs flex items-start justify-between gap-2 shadow-[1px_1px_0px_#000] ${
+                                hasSavedCompatErrors
+                                  ? "bg-[#FFF5F2] border-[#E76F51]"
+                                  : "bg-white border-black"
+                              }`}
                             >
-                              <div className="min-w-0 space-y-0.5">
+                              <div className="min-w-0 space-y-1 flex-1">
                                 <div className="flex items-center gap-1.5 flex-wrap">
                                   <span
                                     className={`text-[9.5px] font-mono font-extrabold px-1.5 py-0.5 rounded border border-black uppercase ${badgeClass}`}
@@ -2735,6 +3379,18 @@ export default function TecnicosDashboardPage() {
                                   <span className="text-[10px] font-mono text-neutral-500">
                                     · {inc.fecha}
                                   </span>
+                                  {hasSavedCompatErrors && (
+                                    <span className="inline-flex items-center gap-1 text-[9.5px] font-mono font-extrabold px-1.5 py-0.5 rounded bg-[#E76F51] text-white border border-black">
+                                      <ShieldAlert className="w-2.5 h-2.5" />
+                                      Incompatibilidad ({savedEval!.erroresDelCambio.length})
+                                    </span>
+                                  )}
+                                  {isVerifiedCompatibleSwap && (
+                                    <span className="inline-flex items-center gap-1 text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded bg-[#EFFAF8] text-[#17635A] border border-[#2A9D8F]">
+                                      <ShieldCheck className="w-2.5 h-2.5 text-[#2A9D8F]" />
+                                      Compatible
+                                    </span>
+                                  )}
                                 </div>
                                 <p className="text-[11px] text-neutral-900 font-medium leading-snug break-words">
                                   {formatInlineText(inc.detalle)}
@@ -2742,6 +3398,27 @@ export default function TecnicosDashboardPage() {
                                   {inc.nuevoSku ? ` · Nuevo SKU: ${inc.nuevoSku}` : ""}
                                   {inc.nuevoSerial ? ` · Nuevo S/N: ${inc.nuevoSerial}` : ""}
                                 </p>
+                                {hasSavedCompatErrors && (
+                                  <div className="bg-white border border-[#E76F51] rounded p-1.5 space-y-1 mt-1">
+                                    {savedEval!.erroresDelCambio.map((err, idx) => (
+                                      <div key={idx} className="text-[10.5px] leading-snug">
+                                        <strong className="text-[#9E2A15] font-bold block">
+                                          ⚠️ {err.titulo}
+                                        </strong>
+                                        <span className="text-neutral-800">{err.detalle}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                                {hasSavedCompatWarnings && (
+                                  <div className="bg-[#FFF9E2] border border-amber-500 rounded p-1.5 space-y-0.5 mt-1">
+                                    {savedEval!.warningsDelCambio.map((w, idx) => (
+                                      <p key={idx} className="text-[10.5px] text-amber-950 leading-snug">
+                                        <strong>⚡ {w.titulo}:</strong> {w.detalle}
+                                      </p>
+                                    ))}
+                                  </div>
+                                )}
                                 {inc.media && inc.media.length > 0 && (
                                   <div className="flex items-center gap-1.5 flex-wrap pt-1">
                                     {inc.media.map((att) => (
