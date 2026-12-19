@@ -197,8 +197,19 @@ export interface FacturaAdicionalMontaje {
 export type TipoIncidenciaComponente =
   | "CAMBIO_POR_FALLO"
   | "GOLPEADO_ROTO"
+  | "ERROR_ASESORAMIENTO"
+  | "DEVOLUCION_NOTA_CREDITO"
   | "AJUSTE_PARA_FUNCIONAR"
   | "FALLA_DETECTADA";
+
+export function isIncidenciaConReemplazo(tipo?: TipoIncidenciaComponente | string): boolean {
+  return (
+    tipo === "CAMBIO_POR_FALLO" ||
+    tipo === "GOLPEADO_ROTO" ||
+    tipo === "ERROR_ASESORAMIENTO" ||
+    tipo === "DEVOLUCION_NOTA_CREDITO"
+  );
+}
 
 export interface IncidenciaMediaAttachment {
   mediaId: string;
@@ -2866,6 +2877,10 @@ function formatIncidenciaComponentLine(inc: IncidenciaComponenteMontaje): string
       ? "CAMBIO POR FALLO"
       : inc.tipo === "GOLPEADO_ROTO"
       ? "GOLPEADO / ROTO"
+      : inc.tipo === "ERROR_ASESORAMIENTO"
+      ? "ERROR DE ASESORAMIENTO"
+      : inc.tipo === "DEVOLUCION_NOTA_CREDITO"
+      ? "DEVOLUCIÓN / NOTA DE CRÉDITO"
       : inc.tipo === "AJUSTE_PARA_FUNCIONAR"
       ? "AJUSTE TÉCNICO"
       : "FALLA DETECTADA";

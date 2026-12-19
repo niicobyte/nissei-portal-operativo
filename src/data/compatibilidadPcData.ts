@@ -3,6 +3,7 @@ import {
   CATALOGO_MONTAJE_PC,
   ComponenteMontaje,
   IncidenciaComponenteMontaje,
+  isIncidenciaConReemplazo,
   detectCapacityGb,
   detectRamKitInfo,
   detectUnambiguousComponentCategory,
@@ -2046,7 +2047,7 @@ export function buildEffectiveOrderComponents(
 
   for (const inc of incidencias) {
     if (!inc) continue;
-    if (inc.tipo !== "CAMBIO_POR_FALLO" && inc.tipo !== "GOLPEADO_ROTO") {
+    if (!isIncidenciaConReemplazo(inc.tipo)) {
       continue;
     }
 

@@ -65,6 +65,7 @@ import {
   IncidenciaComponenteMontaje,
   IncidenciaMediaAttachment,
   TipoIncidenciaComponente,
+  isIncidenciaConReemplazo,
   ComponenteMontaje,
   SkuCatalogItem,
 } from "@/data/montajesData";
@@ -693,7 +694,7 @@ export default function TecnicosDashboardPage() {
 
     for (const inc of savedIncs) {
       if (!inc) continue;
-      if (inc.tipo === "CAMBIO_POR_FALLO" || inc.tipo === "GOLPEADO_ROTO") {
+      if (isIncidenciaConReemplazo(inc.tipo)) {
         const evalRes = evaluarCambioComponenteEnOrden({
           componentesPrevios: runningComponents,
           compIndex: -1,
@@ -728,8 +729,7 @@ export default function TecnicosDashboardPage() {
     const effectiveEnriched = effectiveBuild.components.map((c) => enriquecerComponente(c));
     const effectiveResult = verificarCompatibilidadPC(effectiveEnriched);
 
-    const allowsDraftReplacement =
-      incTipo === "CAMBIO_POR_FALLO" || incTipo === "GOLPEADO_ROTO";
+    const allowsDraftReplacement = isIncidenciaConReemplazo(incTipo);
     const hasDraftInput = Boolean(incReemplazo.trim() || incNuevoSku.trim());
     const draftCompIdx = incCompKey === "GENERAL" ? -1 : parseInt(incCompKey, 10);
     const draftOrigComp =
@@ -802,7 +802,7 @@ export default function TecnicosDashboardPage() {
     let running = order.componentes.map((c) => ({ ...c }));
     let totalConflictErrors = 0;
     for (const inc of incs) {
-      if (!inc || (inc.tipo !== "CAMBIO_POR_FALLO" && inc.tipo !== "GOLPEADO_ROTO")) continue;
+      if (!inc || !isIncidenciaConReemplazo(inc.tipo)) continue;
       const ev = evaluarCambioComponenteEnOrden({
         componentesPrevios: running,
         compIndex: -1,
@@ -1058,8 +1058,7 @@ export default function TecnicosDashboardPage() {
         : null;
 
     let updatedComponentes: ComponenteMontaje[] | undefined;
-    const allowsReplacement =
-      incTipo === "CAMBIO_POR_FALLO" || incTipo === "GOLPEADO_ROTO";
+    const allowsReplacement = isIncidenciaConReemplazo(incTipo);
     if (
       allowsReplacement &&
       detailCompatibilityBundle?.draftEval &&
@@ -2940,10 +2939,12 @@ export default function TecnicosDashboardPage() {
                         <label className="text-[10px] font-mono font-bold uppercase text-neutral-700 block">
                           Acción / Tipo de incidencia
                         </label>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                           {[
                             { id: "CAMBIO_POR_FALLO" as const, label: "Cambio x Fallo" },
                             { id: "GOLPEADO_ROTO" as const, label: "Golpeado / Roto" },
+                            { id: "ERROR_ASESORAMIENTO" as const, label: "Error Asesoramiento" },
+                            { id: "DEVOLUCION_NOTA_CREDITO" as const, label: "Devolución / NC" },
                             { id: "AJUSTE_PARA_FUNCIONAR" as const, label: "Ajuste / Fix" },
                             { id: "FALLA_DETECTADA" as const, label: "Solo Falla" },
                           ].map((opt) => {
@@ -2959,6 +2960,10 @@ export default function TecnicosDashboardPage() {
                                       ? "bg-[#E76F51] text-white shadow-[1px_1px_0px_#000]"
                                       : opt.id === "GOLPEADO_ROTO"
                                       ? "bg-[#9E2A2B] text-white shadow-[1px_1px_0px_#000]"
+                                      : opt.id === "ERROR_ASESORAMIENTO"
+                                      ? "bg-[#7C3AED] text-white shadow-[1px_1px_0px_#000]"
+                                      : opt.id === "DEVOLUCION_NOTA_CREDITO"
+                                      ? "bg-[#1D4ED8] text-white shadow-[1px_1px_0px_#000]"
                                       : opt.id === "AJUSTE_PARA_FUNCIONAR"
                                       ? "bg-[#2A9D8F] text-white shadow-[1px_1px_0px_#000]"
                                       : "bg-[#FFD23F] text-black shadow-[1px_1px_0px_#000]"
@@ -3004,6 +3009,10 @@ export default function TecnicosDashboardPage() {
                             ? "Ej: GPU no daba imagen en banco, se reemplazó por otra unidad nueva"
                             : incTipo === "GOLPEADO_ROTO"
                             ? "Ej: Gabinete con abolladura en esquina / panel roto, se reemplazó unidad"
+                            : incTipo === "ERROR_ASESORAMIENTO"
+                            ? "Ej: Se facturó CPU AM5 para placa AM4 / pieza incompatible, se gestionó cambio"
+                            : incTipo === "DEVOLUCION_NOTA_CREDITO"
+                            ? "Ej: Devolución de componente / Nota de Crédito N° ... por cambio de modelo"
                             : incTipo === "AJUSTE_PARA_FUNCIONAR"
                             ? "Ej: Se actualizó BIOS F32 para reconocer el procesador Ryzen / perfil XMP"
                             : "Ej: Puerto HDMI sin señal en pruebas iniciales"
@@ -3097,7 +3106,7 @@ export default function TecnicosDashboardPage() {
                       )}
                     </div>
 
-                    {(incTipo === "CAMBIO_POR_FALLO" || incTipo === "GOLPEADO_ROTO") && (
+                    {isIncidenciaConReemplazo(incTipo) && (
                       <div className="space-y-2 pt-1 border-t border-black/15">
                         <div className="space-y-1">
                           <label className="text-[10px] font-mono font-bold uppercase text-neutral-700 block">
@@ -3298,7 +3307,7 @@ export default function TecnicosDashboardPage() {
                         disabled={
                           isSavingIncidencia ||
                           !incDetalle.trim() ||
-                          ((incTipo === "CAMBIO_POR_FALLO" || incTipo === "GOLPEADO_ROTO") &&
+                          (isIncidenciaConReemplazo(incTipo) &&
                             Boolean(
                               detailCompatibilityBundle?.draftEval &&
                                 detailCompatibilityBundle.draftEval.erroresDelCambio.length > 0 &&
@@ -3323,6 +3332,10 @@ export default function TecnicosDashboardPage() {
                               ? "bg-[#E76F51] text-white"
                               : inc.tipo === "GOLPEADO_ROTO"
                               ? "bg-[#9E2A2B] text-white"
+                              : inc.tipo === "ERROR_ASESORAMIENTO"
+                              ? "bg-[#7C3AED] text-white"
+                              : inc.tipo === "DEVOLUCION_NOTA_CREDITO"
+                              ? "bg-[#1D4ED8] text-white"
                               : inc.tipo === "AJUSTE_PARA_FUNCIONAR"
                               ? "bg-[#2A9D8F] text-white"
                               : "bg-[#FFD23F] text-black";
@@ -3331,6 +3344,10 @@ export default function TecnicosDashboardPage() {
                               ? "Cambio x Fallo"
                               : inc.tipo === "GOLPEADO_ROTO"
                               ? "Golpeado / Roto"
+                              : inc.tipo === "ERROR_ASESORAMIENTO"
+                              ? "Error Asesoramiento"
+                              : inc.tipo === "DEVOLUCION_NOTA_CREDITO"
+                              ? "Devolución / NC"
                               : inc.tipo === "AJUSTE_PARA_FUNCIONAR"
                               ? "Ajuste Técnico"
                               : "Falla Detectada";
@@ -4090,6 +4107,10 @@ export default function TecnicosDashboardPage() {
                             ? "CAMBIO"
                             : inc.tipo === "GOLPEADO_ROTO"
                             ? "GOLPEADO/ROTO"
+                            : inc.tipo === "ERROR_ASESORAMIENTO"
+                            ? "ERR. ASESOR"
+                            : inc.tipo === "DEVOLUCION_NOTA_CREDITO"
+                            ? "DEVOLUCIÓN/NC"
                             : inc.tipo === "AJUSTE_PARA_FUNCIONAR"
                             ? "AJUSTE"
                             : "FALLA";
