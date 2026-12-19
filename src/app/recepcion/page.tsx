@@ -799,6 +799,10 @@ export default function RecepcionDashboardPage() {
   const [modalTecnico, setModalTecnico] = useState<string>("");
   const [savedTecnicos, setSavedTecnicos] = useState<string[]>([]);
   const [newTecnicoInput, setNewTecnicoInput] = useState<string>("");
+  const [activeTecnicoGroup, setActiveTecnicoGroup] = useState<"barrail" | "cde" | "proveedor">("barrail");
+  const [isAddingTecnicoOpen, setIsAddingTecnicoOpen] = useState(false);
+  const [newTecnicoGrupo, setNewTecnicoGrupo] = useState<"barrail" | "proveedor" | "">("");
+  const [newTecnicoError, setNewTecnicoError] = useState("");
   const [isEditingCrossModal, setIsEditingCrossModal] = useState(false);
   const [isSavingCrossEdits, setIsSavingCrossEdits] = useState(false);
   const [crossEditForm, setCrossEditForm] = useState({
@@ -1344,13 +1348,24 @@ export default function RecepcionDashboardPage() {
       setModalAccesorios(accRaw);
       setModalAccessoriesList(parseAccesoriosString(accRaw));
       setModalUbicacion(selectedTicket.ubicacion || extractUbicacionFromText(rawMsg));
-      setModalTecnico(selectedTicket.tecnico || "");
+      const initialTec = selectedTicket.tecnico || "";
+      setModalTecnico(initialTec);
       syncCrossEditFormFromTicket(selectedTicket);
       if (isNewTicketOpened) {
         setModalNewAccessory("");
         setIsAddingQuickShortcut(false);
         setNewQuickShortcutText("");
         setNewTecnicoInput("");
+        setNewTecnicoGrupo("");
+        setNewTecnicoError("");
+        setIsAddingTecnicoOpen(false);
+        if (/\bemap\b/i.test(initialTec)) {
+          setActiveTecnicoGroup("cde");
+        } else if (/\(proveedor\)/i.test(initialTec)) {
+          setActiveTecnicoGroup("proveedor");
+        } else {
+          setActiveTecnicoGroup("barrail");
+        }
         setIsEditingCrossModal(false);
       }
     } else {
@@ -2231,20 +2246,67 @@ export default function RecepcionDashboardPage() {
     }
   };
 
+  const isTecnicoCde = (name: string): boolean => /\bemap\b/i.test(name.trim());
+  const isTecnicoProveedor = (name: string): boolean => /\(proveedor\)/i.test(name.trim());
+  const formatProveedorPillLabel = (name: string): string =>
+    name.replace(/\s*\(proveedor\)\s*/gi, "").trim() || name.trim();
+
+  const barrailTecnicos = useMemo(() => {
+    const priorityOrder = ["carlos", "enrique", "michael", "hugo"];
+    const list = savedTecnicos.filter((t) => !isTecnicoCde(t) && !isTecnicoProveedor(t));
+    return [...list].sort((a, b) => {
+      const aFirst = a.trim().toLowerCase().split(/\s+/)[0] || "";
+      const bFirst = b.trim().toLowerCase().split(/\s+/)[0] || "";
+      const aIdx = priorityOrder.indexOf(aFirst);
+      const bIdx = priorityOrder.indexOf(bFirst);
+      if (aIdx !== -1 && bIdx !== -1) return aIdx - bIdx;
+      if (aIdx !== -1) return -1;
+      if (bIdx !== -1) return 1;
+      return a.localeCompare(b, "es");
+    });
+  }, [savedTecnicos]);
+
+  const proveedorTecnicos = useMemo(() => {
+    return savedTecnicos
+      .filter((t) => !isTecnicoCde(t) && isTecnicoProveedor(t))
+      .sort((a, b) =>
+        formatProveedorPillLabel(a).localeCompare(formatProveedorPillLabel(b), "es")
+      );
+  }, [savedTecnicos]);
+
   const handleAgregarTecnicoALista = () => {
-    const clean = newTecnicoInput.trim();
-    if (!clean) return;
-    if (!savedTecnicos.some((t) => t.toLowerCase() === clean.toLowerCase())) {
-      const next = [...savedTecnicos, clean];
+    const rawName = newTecnicoInput.trim();
+    if (!rawName) {
+      setNewTecnicoError("Ingresá el nombre del técnico o taller.");
+      return;
+    }
+    if (!newTecnicoGrupo) {
+      setNewTecnicoError("Seleccioná el área operativa obligatoria (Barrail o Proveedor).");
+      return;
+    }
+    const baseName = rawName.replace(/\s*\(proveedor\)\s*/gi, "").trim();
+    if (!baseName) {
+      setNewTecnicoError("Ingresá un nombre válido.");
+      return;
+    }
+    const finalName =
+      newTecnicoGrupo === "proveedor" ? `${baseName} (Proveedor)` : baseName;
+
+    if (!savedTecnicos.some((t) => t.toLowerCase() === finalName.toLowerCase())) {
+      const next = [...savedTecnicos, finalName];
       setSavedTecnicos(next);
       try {
         localStorage.setItem(TECNICOS_RECEPCION_STORAGE_KEY, JSON.stringify(next));
       } catch {}
       void saveRecepcionPortalConfig("recepcion_tecnicos_lista", next);
     }
+    setActiveTecnicoGroup(newTecnicoGrupo);
     setNewTecnicoInput("");
+    setNewTecnicoGrupo("");
+    setNewTecnicoError("");
+    setIsAddingTecnicoOpen(false);
     if (selectedTicket) {
-      void handleCambiarTecnico(selectedTicket.idOrden, clean);
+      void handleCambiarTecnico(selectedTicket.idOrden, finalName);
     }
   };
 
@@ -5637,85 +5699,328 @@ ${dictamen.accText}`;
                     )}
                   </div>
 
-                  <div className="p-2.5 sm:p-3 bg-[#FAF6EE] border-2 border-black rounded-xl shadow-[2px_2px_0px_#000] flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-                    <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
-                      {savedTecnicos.length > 0 ? (
-                        savedTecnicos.map((tec) => {
-                          const isSelected =
-                            modalTecnico.trim().toLowerCase() === tec.toLowerCase();
+                  <div className="p-2.5 sm:p-3 bg-[#FAF6EE] border-2 border-black rounded-xl shadow-[2px_2px_0px_#000] space-y-2.5">
+                    {/* Selector de 3 Grupos (Barrail / CDE directo Emap SA / Proveedor) + Botón Agregar */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {/* 1. BARRAIL */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTecnicoGroup("barrail");
+                            setIsAddingTecnicoOpen(false);
+                          }}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border-2 border-black text-xs font-heading font-extrabold transition-all shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] cursor-pointer ${
+                            activeTecnicoGroup === "barrail" && !isAddingTecnicoOpen
+                              ? "bg-[#FFD23F] text-black"
+                              : modalTecnico.trim() &&
+                                  !isTecnicoCde(modalTecnico) &&
+                                  !isTecnicoProveedor(modalTecnico)
+                                ? "bg-[#2A9D8F] text-white"
+                                : "bg-white text-black hover:bg-[#FFF8DB]"
+                          }`}
+                        >
+                          <Wrench className="w-3.5 h-3.5 shrink-0" />
+                          <span>Barrail</span>
+                          <span className="px-1.5 py-0.2 rounded-full bg-black/10 text-[10px] font-mono">
+                            {barrailTecnicos.length}
+                          </span>
+                        </button>
+
+                        {/* 2. CDE (Asignación directa a Emap SA) */}
+                        {(() => {
+                          const isEmapSelected = isTecnicoCde(modalTecnico);
                           return (
-                            <span
-                              key={tec}
-                              className={`inline-flex items-center rounded-full border-2 border-black text-[11px] font-mono font-bold transition-all shadow-[1px_1px_0px_#000] ${
-                                isSelected
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsAddingTecnicoOpen(false);
+                                if (isEmapSelected) {
+                                  void handleCambiarTecnico(selectedTicket.idOrden, "");
+                                  setActiveTecnicoGroup("barrail");
+                                } else {
+                                  setActiveTecnicoGroup("cde");
+                                  void handleCambiarTecnico(selectedTicket.idOrden, "Emap SA");
+                                }
+                              }}
+                              title={
+                                isEmapSelected
+                                  ? "Quitar Emap SA (CDE) de esta orden"
+                                  : "Asignar directamente a Emap SA (CDE)"
+                              }
+                              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border-2 border-black text-xs font-heading font-extrabold transition-all shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] cursor-pointer ${
+                                isEmapSelected
                                   ? "bg-[#2A9D8F] text-white"
-                                  : "bg-[#FFFDF9] text-black hover:bg-[#FFD23F]"
+                                  : "bg-white text-black hover:bg-[#E6F4F1]"
                               }`}
                             >
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleCambiarTecnico(
-                                    selectedTicket.idOrden,
-                                    isSelected ? "" : tec
-                                  )
-                                }
-                                className="inline-flex items-center gap-1 px-2.5 py-0.5 cursor-pointer"
-                                title={
-                                  isSelected
-                                    ? `Quitar técnico "${tec}" de esta orden`
-                                    : `Asignar técnico "${tec}" a esta orden`
-                                }
-                              >
-                                {isSelected && <Check className="w-3 h-3 stroke-[3] shrink-0" />}
-                                <span>{tec}</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleEliminarTecnicoDeLista(tec)}
-                                className={`pr-2 pl-0.5 font-bold leading-none cursor-pointer ${
-                                  isSelected
-                                    ? "text-white/80 hover:text-white"
-                                    : "text-neutral-500 hover:text-[#E76F51]"
+                              {isEmapSelected ? (
+                                <Check className="w-3.5 h-3.5 stroke-[3] shrink-0" />
+                              ) : (
+                                <MapPin className="w-3.5 h-3.5 shrink-0" />
+                              )}
+                              <span>CDE</span>
+                              <span
+                                className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full ${
+                                  isEmapSelected
+                                    ? "bg-white/20 text-white"
+                                    : "bg-black/10 text-neutral-700"
                                 }`}
-                                title={`Eliminar "${tec}" de la lista de técnicos`}
                               >
-                                ×
-                              </button>
-                            </span>
+                                Emap SA
+                              </span>
+                            </button>
                           );
-                        })
-                      ) : (
-                        <span className="text-[11px] font-mono text-neutral-600 italic">
-                          Sin técnicos cargados aún. Agregá uno con el campo de la derecha.
-                        </span>
-                      )}
-                    </div>
+                        })()}
 
-                    <div className="flex flex-col xs:flex-row items-stretch xs:items-center gap-1.5 shrink-0">
-                      <input
-                        type="text"
-                        value={newTecnicoInput}
-                        onChange={(e) => setNewTecnicoInput(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            handleAgregarTecnicoALista();
-                          }
-                        }}
-                        placeholder="Nombre del técnico..."
-                        className="px-3 py-1 text-xs bg-white border-2 border-black focus:outline-none rounded-lg placeholder:text-neutral-500 font-sans text-black shadow-[1px_1px_0px_#000] w-full xs:w-48"
-                      />
+                        {/* 3. PROVEEDOR */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTecnicoGroup("proveedor");
+                            setIsAddingTecnicoOpen(false);
+                          }}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border-2 border-black text-xs font-heading font-extrabold transition-all shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] cursor-pointer ${
+                            activeTecnicoGroup === "proveedor" && !isAddingTecnicoOpen
+                              ? "bg-[#FFD23F] text-black"
+                              : isTecnicoProveedor(modalTecnico)
+                                ? "bg-[#2A9D8F] text-white"
+                                : "bg-white text-black hover:bg-[#FFF8DB]"
+                          }`}
+                        >
+                          <Truck className="w-3.5 h-3.5 shrink-0" />
+                          <span>Proveedor</span>
+                          <span className="px-1.5 py-0.2 rounded-full bg-black/10 text-[10px] font-mono">
+                            {proveedorTecnicos.length}
+                          </span>
+                        </button>
+                      </div>
+
                       <button
                         type="button"
-                        onClick={handleAgregarTecnicoALista}
+                        onClick={() => {
+                          setIsAddingTecnicoOpen((prev) => {
+                            const next = !prev;
+                            if (next) {
+                              setNewTecnicoError("");
+                              if (!newTecnicoGrupo) {
+                                setNewTecnicoGrupo(
+                                  activeTecnicoGroup === "proveedor" ? "proveedor" : "barrail"
+                                );
+                              }
+                            }
+                            return next;
+                          });
+                        }}
                         className="inline-flex items-center justify-center gap-1 px-3 py-1 bg-black hover:bg-neutral-800 text-[#FFD23F] text-xs font-heading font-extrabold rounded-lg border-2 border-black shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer whitespace-nowrap"
-                        title="Agregar técnico a la lista y asignarlo a esta orden"
+                        title="Agregar nuevo técnico o taller proveedor"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Agregar técnico</span>
                       </button>
                     </div>
+
+                    {/* Formulario Inline estilo "Agregar Nuevo Vendedor" */}
+                    {isAddingTecnicoOpen ? (
+                      <div className="p-3 bg-[#FFFDF9] border-2 border-black rounded-xl space-y-3 shadow-[2px_2px_0px_#000]">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-heading font-extrabold text-black flex items-center gap-1.5">
+                            <UserCheck className="w-3.5 h-3.5 text-black" />
+                            <span>Agregar Nuevo Técnico / Taller</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsAddingTecnicoOpen(false);
+                              setNewTecnicoError("");
+                            }}
+                            className="text-neutral-600 hover:text-black p-0.5 cursor-pointer"
+                            title="Cerrar"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        {newTecnicoError && (
+                          <div className="flex items-center gap-1.5 text-[11px] text-white bg-[#E76F51] p-2 rounded-lg border-2 border-black font-bold shadow-[1px_1px_0px_#000]">
+                            <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                            <span>{newTecnicoError}</span>
+                          </div>
+                        )}
+
+                        <div>
+                          <label className="text-[11px] font-heading font-extrabold text-black block mb-1">
+                            Nombre y Apellido / Taller *
+                          </label>
+                          <input
+                            type="text"
+                            autoFocus
+                            maxLength={70}
+                            value={newTecnicoInput}
+                            onChange={(e) => {
+                              setNewTecnicoInput(e.target.value);
+                              if (newTecnicoError) setNewTecnicoError("");
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                handleAgregarTecnicoALista();
+                              }
+                            }}
+                            placeholder="Ej: Marcos Ramírez / Samsung Service"
+                            className="w-full px-2.5 py-1.5 text-xs bg-white border-2 border-black rounded-lg text-black font-bold outline-none shadow-[1px_1px_0px_#000]"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-[11px] font-heading font-extrabold text-black block mb-1.5">
+                            Área Operativa Obligatoria *
+                          </label>
+                          <div className="grid grid-cols-1 xs:grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNewTecnicoGrupo("barrail");
+                                if (newTecnicoError) setNewTecnicoError("");
+                              }}
+                              className={`flex flex-col items-center justify-center p-2.5 rounded-lg border-2 border-black text-center transition-all cursor-pointer shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] ${
+                                newTecnicoGrupo === "barrail"
+                                  ? "bg-[#FFD23F] text-black"
+                                  : "bg-white text-black hover:bg-[#FAF6EE]"
+                              }`}
+                            >
+                              <Wrench className="w-4 h-4 mb-1 text-black" />
+                              <span className="text-[11px] font-heading font-extrabold">
+                                Barrail
+                              </span>
+                              <span className="text-[9px] font-mono text-neutral-700">
+                                Taller Interno Barrail
+                              </span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNewTecnicoGrupo("proveedor");
+                                if (newTecnicoError) setNewTecnicoError("");
+                              }}
+                              className={`flex flex-col items-center justify-center p-2.5 rounded-lg border-2 border-black text-center transition-all cursor-pointer shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] ${
+                                newTecnicoGrupo === "proveedor"
+                                  ? "bg-[#2A9D8F] text-white"
+                                  : "bg-white text-black hover:bg-[#FAF6EE]"
+                              }`}
+                            >
+                              <Truck
+                                className={`w-4 h-4 mb-1 ${
+                                  newTecnicoGrupo === "proveedor" ? "text-white" : "text-black"
+                                }`}
+                              />
+                              <span className="text-[11px] font-heading font-extrabold">
+                                Proveedor
+                              </span>
+                              <span className="text-[9px] font-mono opacity-90">
+                                Taller Externo &amp; Garantías
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsAddingTecnicoOpen(false);
+                              setNewTecnicoError("");
+                            }}
+                            className="px-2.5 py-1.5 text-xs font-mono font-bold text-neutral-700 hover:text-black cursor-pointer"
+                          >
+                            Cancelar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleAgregarTecnicoALista}
+                            className="px-3 py-1.5 text-xs font-heading font-extrabold bg-[#FFD23F] hover:bg-[#FACC15] text-black border-2 border-black rounded-lg shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] transition-all cursor-pointer"
+                          >
+                            Guardar y Asignar
+                          </button>
+                        </div>
+                      </div>
+                    ) : activeTecnicoGroup === "cde" ? (
+                      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-[#E6F4F1] border-2 border-black rounded-lg">
+                        <span className="text-[11px] font-mono font-bold text-black flex items-center gap-1.5">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[#2A9D8F] shrink-0" />
+                          <span>
+                            Asignado directamente a <strong>Emap SA</strong> (Recepción CDE).
+                          </span>
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        {(activeTecnicoGroup === "barrail"
+                          ? barrailTecnicos
+                          : proveedorTecnicos
+                        ).length > 0 ? (
+                          (activeTecnicoGroup === "barrail"
+                            ? barrailTecnicos
+                            : proveedorTecnicos
+                          ).map((tec) => {
+                            const isSelected =
+                              modalTecnico.trim().toLowerCase() === tec.toLowerCase();
+                            const displayLabel =
+                              activeTecnicoGroup === "proveedor"
+                                ? formatProveedorPillLabel(tec)
+                                : tec;
+                            return (
+                              <span
+                                key={tec}
+                                className={`inline-flex items-center rounded-full border-2 border-black text-[11px] font-mono font-bold transition-all shadow-[1px_1px_0px_#000] ${
+                                  isSelected
+                                    ? "bg-[#2A9D8F] text-white"
+                                    : "bg-[#FFFDF9] text-black hover:bg-[#FFD23F]"
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleCambiarTecnico(
+                                      selectedTicket.idOrden,
+                                      isSelected ? "" : tec
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-0.5 cursor-pointer"
+                                  title={
+                                    isSelected
+                                      ? `Quitar técnico "${tec}" de esta orden`
+                                      : `Asignar técnico "${tec}" a esta orden`
+                                  }
+                                >
+                                  {isSelected && <Check className="w-3 h-3 stroke-[3] shrink-0" />}
+                                  <span>{displayLabel}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleEliminarTecnicoDeLista(tec)}
+                                  className={`pr-2 pl-0.5 font-bold leading-none cursor-pointer ${
+                                    isSelected
+                                      ? "text-white/80 hover:text-white"
+                                      : "text-neutral-500 hover:text-[#E76F51]"
+                                  }`}
+                                  title={`Eliminar "${tec}" de la lista de técnicos`}
+                                >
+                                  ×
+                                </button>
+                              </span>
+                            );
+                          })
+                        ) : (
+                          <span className="text-[11px] font-mono text-neutral-600 italic">
+                            Sin técnicos cargados en{" "}
+                            {activeTecnicoGroup === "barrail" ? "Barrail" : "Proveedor"}. Usá
+                            &ldquo;+ Agregar técnico&rdquo; para crear uno.
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
