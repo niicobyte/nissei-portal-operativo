@@ -29,7 +29,6 @@ import {
 import { SpeedTruck } from "@/components/common/SpeedTruck";
 import { AnimatedReceptionBox } from "@/components/common/AnimatedReceptionBox";
 import { AnimatedCpu } from "@/components/common/AnimatedCpu";
-import { ThemeToggle } from "@/components/common/ThemeToggle";
 import dynamic from "next/dynamic";
 import {
   USER_PROFILES,
@@ -462,7 +461,9 @@ function LoginForm() {
               <span className="w-3.5 h-3.5 rounded-full bg-[#FFFDF9] border-2 border-black inline-block"></span>
               <span className="w-3.5 h-3.5 rounded-full bg-[#2A9D8F] border-2 border-black inline-block"></span>
             </div>
-            <ThemeToggle variant="compact" />
+            <span className="text-[11px] font-mono font-bold text-black tracking-wider uppercase">
+              SATI · v4.0
+            </span>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12">
