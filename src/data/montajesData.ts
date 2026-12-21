@@ -2937,6 +2937,54 @@ export function formatMontajeIncidenciasWhatsAppMessage(params: {
 ${detalleLines}`;
 }
 
+export function formatMontajeListoRetiroWhatsAppMessage(params: {
+  cliente: string;
+  nro_reg: string;
+  vendedor?: string;
+  canal?: string;
+  tipo_servicio: "Montaje" | "Expansion";
+  cantidadEquipos?: number;
+  tecnico?: string;
+  facturasAdicionales?: FacturaAdicionalMontaje[];
+}): string {
+  const cant = Math.max(1, Number(params.cantidadEquipos) || 1);
+  const clienteNombre = (params.cliente || "").trim() || "Cliente Sin Asignar";
+  const servicioNombre =
+    params.tipo_servicio === "Montaje"
+      ? "Montaje de PC"
+      : "Expansión / Upgrade de Notebook";
+  const tecnicoNombre =
+    params.tecnico && params.tecnico.trim() && params.tecnico !== "Sin Asignar"
+      ? params.tecnico.trim()
+      : "Taller de Montajes";
+  const vendedorLabel = (params.vendedor || "").trim() || "No asignado";
+  const canalLabel = (params.canal || "").trim();
+
+  const extraFacturas = Array.isArray(params.facturasAdicionales)
+    ? params.facturasAdicionales
+        .map((f) => (f?.nro_reg || "").trim())
+        .filter(Boolean)
+    : [];
+  const facturasExtraStr =
+    extraFacturas.length > 0 ? ` (+${extraFacturas.join(", ")})` : "";
+
+  const introLinea =
+    cant > 1
+      ? `Los equipos del cliente *${clienteNombre}* ya fueron finalizados, verificados y se encuentran *listos para su retiro*. 🎉`
+      : `El equipo del cliente *${clienteNombre}* ya fue finalizado, verificado y se encuentra *listo para su retiro*. 🎉`;
+
+  return `✅ *NISSEI TALLER DE MONTAJES · LISTO PARA RETIRO*
+
+${introLinea}
+
+📋 *Nro. Registro:* ${params.nro_reg || "S/N"}${facturasExtraStr}
+👤 *Cliente:* ${clienteNombre}
+💼 *Vendedor:* ${vendedorLabel}${canalLabel ? ` (${canalLabel})` : ""}
+⚙️ *Servicio:* ${servicioNombre}${cant > 1 ? ` (${cant} equipos)` : ""}
+👨‍🔧 *Técnico:* ${tecnicoNombre}
+📌 *Estado:* 🟢 *LISTO PARA RETIRO*`;
+}
+
 export function formatMontajeWhatsAppMessage(params: {
   cliente: string;
   nro_reg: string;

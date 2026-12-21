@@ -60,6 +60,7 @@ import {
   MONTAJES_WHATSAPP_GROUP_ID,
   formatMontajeWhatsAppMessage,
   formatMontajeIncidenciasWhatsAppMessage,
+  formatMontajeListoRetiroWhatsAppMessage,
   formatearNombreComponenteBasico,
   OrdenMontajeReal,
   IncidenciaComponenteMontaje,
@@ -963,7 +964,16 @@ export default function TecnicosDashboardPage() {
     showToast(`Orden ${id} avanzada a etapa: ${nextEtapa}`);
   };
 
-  const handleEntregar = (id: string) => {
+  const deliveringIdsRef = useRef<Set<string>>(new Set());
+
+  const handleEntregar = async (id: string) => {
+    if (deliveringIdsRef.current.has(id)) return;
+    deliveringIdsRef.current.add(id);
+
+    const targetOrder =
+      montajes.find((m) => m.id === id) ||
+      (selectedOrderForDetail?.id === id ? selectedOrderForDetail : null);
+
     const updated = updateMontajeEstado(id, "Entregado");
     setMontajes(updated);
     if (selectedOrderForDetail && selectedOrderForDetail.id === id) {
@@ -978,7 +988,53 @@ export default function TecnicosDashboardPage() {
           : null
       );
     }
-    showToast(`Orden #${id} entregada al cliente con éxito.`);
+
+    if (!targetOrder) {
+      deliveringIdsRef.current.delete(id);
+      showToast(`Orden #${id} entregada con éxito.`);
+      return;
+    }
+
+    showToast(`Orden #${id} finalizada. Enviando aviso de Listo para retiro al grupo de Montajes...`);
+
+    try {
+      const msg = formatMontajeListoRetiroWhatsAppMessage({
+        cliente: targetOrder.cliente,
+        nro_reg: targetOrder.nro_reg,
+        vendedor: targetOrder.vendedor,
+        canal: targetOrder.canal,
+        tipo_servicio: targetOrder.tipo_servicio,
+        cantidadEquipos: targetOrder.cantidadEquipos || 1,
+        tecnico: targetOrder.tecnico,
+        facturasAdicionales: targetOrder.facturasAdicionales,
+      });
+
+      const res = await fetch("/api/whatsapp/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          channel: "MONTAJES",
+          to: MONTAJES_WHATSAPP_GROUP_ID,
+          body: msg,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        showToast(
+          `✅ Orden #${id} lista para retiro y notificada al grupo de Montajes.`
+        );
+      } else {
+        showToast(
+          `Orden #${id} marcada como entregada, pero no se pudo notificar por WhatsApp: ${json?.error || `HTTP ${res.status}`}`
+        );
+      }
+    } catch {
+      showToast(
+        `Orden #${id} marcada como entregada, pero falló la conexión al enviar el aviso de WhatsApp.`
+      );
+    } finally {
+      deliveringIdsRef.current.delete(id);
+    }
   };
 
   const handleResetData = () => {
