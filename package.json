@@ -6,12 +6,14 @@
     "node": ">=20.0.0"
   },
   "scripts": {
-    "build": "next build",
+    "build": "node scripts/smart-build.mjs",
+    "build:raw": "next build",
     "dev": "next dev -p 3000",
     "start": "next start -H 0.0.0.0",
     "db:backup": "node scripts/backup-db.mjs",
     "db:restore": "node scripts/restore-db.mjs",
     "portal:online": "node scripts/start-portal-tunnel.mjs",
+    "portal:reload": "node scripts/smart-build.mjs",
     "portal:rebuild": "node scripts/start-portal-tunnel.mjs --rebuild",
     "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
     "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",

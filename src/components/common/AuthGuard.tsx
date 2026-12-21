@@ -2,13 +2,14 @@
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { Lock, ShieldAlert, Clock, RefreshCw } from "lucide-react";
+import { Lock, ShieldAlert, Clock } from "lucide-react";
 import {
   getActiveUser,
   getSessionDeployVersion,
   updateSessionDeployVersion,
   fetchServerDeployId,
   savePendingReturnTo,
+  saveLastOperatorId,
   logout,
   touchSession,
   UserProfile,
@@ -49,45 +50,85 @@ export function AuthGuard({ children, requiredModule }: AuthGuardProps) {
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [isDenied, setIsDenied] = useState(false);
   const [isExpired, setIsExpired] = useState(false);
-  const [isUpdatingDeploy, setIsUpdatingDeploy] = useState(false);
 
   const inactivityTimerRef = useRef<NodeJS.Timeout | null>(null);
   const lastTouchRef = useRef<number>(Date.now());
   const deployKickStartedRef = useRef(false);
 
+  const waitForLoginReady = useCallback(async (maxWaitMs = 12000): Promise<void> => {
+    if (typeof window === "undefined") return;
+    const started = Date.now();
+    while (Date.now() - started < maxWaitMs) {
+      try {
+        const controller = new AbortController();
+        const t = setTimeout(() => controller.abort(), 2500);
+        const res = await fetch("/login", {
+          method: "HEAD",
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        clearTimeout(t);
+        if (res.ok || res.status === 307 || res.status === 308) {
+          return;
+        }
+      } catch {
+        // Servidor reiniciando manualmente: esperar en silencio sin mostrar error al usuario
+      }
+      await new Promise((r) => setTimeout(r, 450));
+    }
+  }, []);
+
   const forceSaveAndKickToLogin = useCallback(
-    (reason: "updated" | "expired" | "inactivity" | "logged_out", hardReload = false) => {
+    (
+      reason: "updated" | "expired" | "inactivity" | "logged_out",
+      hardReload = false,
+      operatorId?: string | null
+    ) => {
       if (deployKickStartedRef.current) return;
       deployKickStartedRef.current = true;
 
       if (typeof window !== "undefined") {
+        const activeOp = operatorId || getActiveUser()?.id || null;
+        if (activeOp) {
+          saveLastOperatorId(activeOp);
+        }
+
         // 1. Solicitar guardado inmediato de borradores en edición antes de cerrar sesión
         window.dispatchEvent(new CustomEvent(FLUSH_DRAFTS_EVENT));
         const currentPath = `${window.location.pathname}${window.location.search}`;
         savePendingReturnTo(currentPath);
 
-        if (reason === "updated") {
-          setIsUpdatingDeploy(true);
-        } else {
+        if (reason !== "updated") {
           setIsExpired(true);
         }
 
-        const targetUrl = `/login?reason=${reason}&returnTo=${encodeURIComponent(currentPath)}`;
-        setTimeout(() => {
+        const userQuery = activeOp ? `&user=${encodeURIComponent(activeOp)}` : "";
+        const targetUrl = `/login?reason=${reason}${userQuery}&returnTo=${encodeURIComponent(currentPath)}`;
+
+        const performRedirect = async () => {
+          if (reason === "updated") {
+            // Confirmar en segundo plano que /login responde 200 OK antes de mover al usuario
+            await waitForLoginReady(12000);
+            window.dispatchEvent(new CustomEvent(FLUSH_DRAFTS_EVENT));
+          } else {
+            await new Promise((r) => setTimeout(r, 100));
+          }
           logout();
           if (hardReload) {
             window.location.replace(targetUrl);
           } else {
             router.replace(targetUrl);
           }
-        }, 120);
+        };
+
+        void performRedirect();
         return;
       }
 
       logout();
       router.replace(`/login?reason=${reason}`);
     },
-    [router]
+    [router, waitForLoginReady]
   );
 
   // 1. Verificación inicial de credenciales al montar la página + validación contra último deploy en Railway
@@ -117,7 +158,7 @@ export function AuthGuard({ children, requiredModule }: AuthGuardProps) {
         updateSessionDeployVersion(serverDeployId);
       } else if (serverDeployId && sessionDeployId && sessionDeployId !== serverDeployId) {
         setIsChecking(false);
-        forceSaveAndKickToLogin("updated", true);
+        forceSaveAndKickToLogin("updated", true, user.id);
         return;
       }
       setCurrentUser(user);
@@ -151,14 +192,14 @@ export function AuthGuard({ children, requiredModule }: AuthGuardProps) {
         if (sessionDeployId !== serverDeployId) {
           // Confirmar en segunda lectura inmediata para evitar falsos positivos transitorios
           if (consecutiveMismatchId === serverDeployId) {
-            forceSaveAndKickToLogin("updated", true);
+            forceSaveAndKickToLogin("updated", true, currentUser.id);
             return;
           }
           consecutiveMismatchId = serverDeployId;
           const confirmId = await fetchServerDeployId(3500);
           const latestSessionId = getSessionDeployVersion();
           if (confirmId && latestSessionId && confirmId === serverDeployId && latestSessionId !== confirmId) {
-            forceSaveAndKickToLogin("updated", true);
+            forceSaveAndKickToLogin("updated", true, currentUser.id);
           }
         } else {
           consecutiveMismatchId = null;
@@ -170,7 +211,7 @@ export function AuthGuard({ children, requiredModule }: AuthGuardProps) {
 
     const deployInterval = setInterval(() => {
       void checkLatestDeploy();
-    }, 30000);
+    }, 6000);
 
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {
@@ -239,27 +280,7 @@ export function AuthGuard({ children, requiredModule }: AuthGuardProps) {
     };
   }, [currentUser, forceSaveAndKickToLogin]);
 
-  // Pantalla de actualización automática ante nuevo deploy en Railway
-  if (isUpdatingDeploy) {
-    return (
-      <div className="fixed inset-0 z-[9999] bg-[#0c0d0e] flex flex-col items-center justify-center p-6 text-white select-none">
-        <div className="w-16 h-16 rounded-2xl bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center mb-4 shadow-2xl">
-          <RefreshCw className="w-7 h-7 text-indigo-400 animate-spin" />
-        </div>
-        <h2 className="text-lg font-extrabold tracking-tight text-white text-center">
-          Nueva actualización del sistema aplicada
-        </h2>
-        <p className="text-xs text-zinc-400 mt-2 max-w-sm text-center">
-          Guardamos tu progreso actual de forma segura. Al volver a iniciar sesión regresarás automáticamente a este mismo apartado con los nuevos ajustes.
-        </p>
-        <div className="mt-5 text-[11px] font-mono text-indigo-300 bg-indigo-500/10 px-3 py-1.5 rounded-lg border border-indigo-400/20">
-          Cerrando sesión y cargando nueva versión...
-        </div>
-      </div>
-    );
-  }
-
-  // Pantalla de bloqueo intrusivo durante la verificación o si no está autenticado
+  // Pantalla de bloqueo intrusivo durante la verificación inicial si aún no se cargó sesión
   if (isChecking) {
     return (
       <div className="fixed inset-0 z-[9999] bg-[#0c0d0e] flex flex-col items-center justify-center p-6 text-white select-none">

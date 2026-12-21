@@ -9,6 +9,8 @@
 
 # next.js
 /.next/
+/.next-slot-a/
+/.next-slot-b/
 /out/
 
 # production
@@ -33,6 +35,8 @@ yarn-error.log*
 /exports/
 *.sql.bak
 .local-tunnel-url.txt
+.portal-runtime.json
+.portal-reload-signal.json
 
 # vercel
 .vercel

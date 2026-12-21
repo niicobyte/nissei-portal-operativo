@@ -43,6 +43,7 @@ import {
   savePendingReturnTo,
   consumePendingReturnTo,
   getPendingReturnTo,
+  getLastOperatorId,
   isValidReturnToPath,
   isAuthorizedForPath,
 } from "@/data/authData";
@@ -57,6 +58,7 @@ function LoginForm() {
   const searchParams = useSearchParams();
   const reason = searchParams.get("reason");
   const returnToParam = searchParams.get("returnTo");
+  const userParam = searchParams.get("user");
   const deployIdRef = React.useRef<string | null>(null);
 
   // Sector principal seleccionado: "RECEPCION" | "DEPOSITO" | "MONTAJES"
@@ -246,7 +248,24 @@ function LoginForm() {
       : getPendingReturnTo();
     if (effectiveReturnTo) {
       savePendingReturnTo(effectiveReturnTo);
-      if (effectiveReturnTo.startsWith("/tecnicos")) {
+    }
+
+    const preferredUserId = (userParam || getLastOperatorId() || "").trim();
+    const matchedProfile = preferredUserId
+      ? USER_PROFILES.find((p) => p.id === preferredUserId)
+      : undefined;
+
+    if (matchedProfile) {
+      setSelectedProfile(matchedProfile);
+      if (matchedProfile.id === "deposito.danesa" || matchedProfile.role === "DEPOSITO") {
+        setActiveSector("DEPOSITO");
+      } else if (matchedProfile.role === "MONTAJES" || matchedProfile.role === "TECNICO") {
+        setActiveSector("MONTAJES");
+      } else {
+        setActiveSector("RECEPCION");
+      }
+    } else if (effectiveReturnTo) {
+      if (effectiveReturnTo.startsWith("/tecnicos") || effectiveReturnTo.startsWith("/reparaciones")) {
         setActiveSector("MONTAJES");
         const prof = USER_PROFILES.find((p) => p.id === "montajes");
         if (prof) setSelectedProfile(prof);
@@ -260,14 +279,14 @@ function LoginForm() {
         if (prof) setSelectedProfile(prof);
       }
     }
-  }, [returnToParam]);
+  }, [returnToParam, userParam]);
 
   const reasonBanner = (() => {
     if (reason === "updated") {
       return {
         tone: "indigo" as const,
-        title: "Sistema actualizado con los últimos ajustes",
-        desc: "Por seguridad y para aplicar la nueva versión del portal, se cerró tu sesión y se respaldó tu progreso en curso. Al iniciar sesión volverás automáticamente al mismo apartado.",
+        title: "Ingresa tu contraseña para continuar",
+        desc: "Tus cambios en curso fueron guardados automáticamente. Al ingresar volverás directo al apartado donde estabas.",
       };
     }
     if (reason === "inactivity") {
@@ -755,6 +774,7 @@ function LoginForm() {
                 <div className="relative">
                   <input
                     type={showPassword ? "text" : "password"}
+                    autoFocus
                     required
                     value={password}
                     onChange={(e) => {

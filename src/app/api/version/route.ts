@@ -46,13 +46,14 @@ function getGitHeadSha(): string {
 
 function getNextBuildId(): string {
   try {
-    const buildIdPath = path.join(process.cwd(), ".next", "BUILD_ID");
+    const distDir = (process.env.NEXT_DIST_DIR || ".next").trim() || ".next";
+    const buildIdPath = path.join(process.cwd(), distDir, "BUILD_ID");
     if (fs.existsSync(buildIdPath)) {
       const id = fs.readFileSync(buildIdPath, "utf8").trim();
       if (id) return id;
     }
   } catch {
-    // Entorno sin archivo .next/BUILD_ID
+    // Entorno sin archivo BUILD_ID
   }
   return "";
 }
@@ -81,11 +82,17 @@ export async function GET() {
     const localGitSha = getGitHeadSha();
     const nextBuildId = getNextBuildId();
 
+    const localCompositeId =
+      localGitSha && nextBuildId
+        ? `git-${localGitSha}-${nextBuildId}`
+        : localGitSha
+          ? `git-${localGitSha}`
+          : nextBuildId;
+
     const rawId =
       railwayDepId ||
       (railwayCommit ? `rw-${railwayCommit}` : "") ||
-      (localGitSha ? `git-${localGitSha}` : "") ||
-      nextBuildId ||
+      localCompositeId ||
       getStableFallbackBootId();
 
     const deployId = rawId.replace(/[:;\s]/g, "_");

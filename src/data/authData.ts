@@ -229,7 +229,32 @@ export const AUTH_STORAGE_KEY = "nissei_active_session_v4";
 export const AUTH_COOKIE_NAME = "nissei_sati_token";
 export const ADMIN_HEADER_NAME = "x-sati-admin-auth";
 export const RETURN_TO_STORAGE_KEY = "nissei_pending_return_to_v1";
+export const LAST_OPERATOR_STORAGE_KEY = "nissei_last_operator_id_v1";
 export const SESSION_TIMEOUT_MS = 60 * 60 * 1000; // 1 hora de inactividad
+
+export function saveLastOperatorId(profileId: string | null | undefined): void {
+  if (typeof window === "undefined" || !profileId) return;
+  const clean = String(profileId).trim();
+  if (!clean) return;
+  try {
+    sessionStorage.setItem(LAST_OPERATOR_STORAGE_KEY, clean);
+    localStorage.setItem(LAST_OPERATOR_STORAGE_KEY, clean);
+  } catch {
+    // Ignorar error de almacenamiento
+  }
+}
+
+export function getLastOperatorId(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const val =
+      sessionStorage.getItem(LAST_OPERATOR_STORAGE_KEY) ||
+      localStorage.getItem(LAST_OPERATOR_STORAGE_KEY);
+    return val ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
 
 function sanitizeDeployVersion(deployVersion?: string | null): string {
   return String(deployVersion || "").trim().replace(/[:;\s]/g, "_");
@@ -500,6 +525,7 @@ export function setActiveUser(
     };
     sessionStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(safeSession));
     localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(safeSession));
+    saveLastOperatorId(profile.id);
     if (profile.role === "ADMIN") {
       sessionStorage.setItem(ADMIN_SESSION_KEY_STORAGE, effectiveKey);
     }
