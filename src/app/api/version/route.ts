@@ -82,12 +82,11 @@ export async function GET() {
     const localGitSha = getGitHeadSha();
     const nextBuildId = getNextBuildId();
 
-    const localCompositeId =
-      localGitSha && nextBuildId
-        ? `git-${localGitSha}-${nextBuildId}`
-        : localGitSha
-          ? `git-${localGitSha}`
-          : nextBuildId;
+    const localCompositeId = nextBuildId
+      ? `build-${nextBuildId}`
+      : localGitSha
+        ? `git-${localGitSha}`
+        : "";
 
     const rawId =
       railwayDepId ||
