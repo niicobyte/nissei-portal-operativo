@@ -18,6 +18,7 @@ import {
   UserCheck,
   Building2,
   Globe,
+  MessageCircle,
   Layers,
   ArrowRight,
   Plus,
@@ -1337,10 +1338,15 @@ export default function TecnicosDashboardPage() {
     const totalAsignadasPortal = cargaPorTecnico.reduce((acc, t) => acc + t.total, 0);
     const sinAsignarCount = montajes.filter((m) => !m.tecnico || m.tecnico === "Sin Asignar").length;
 
-    // Canales de Venta
+    // Canales de Venta (4 secciones)
     const canalTienda = montajes.filter((m) => m.canal === "Tienda").length;
     const canalEcommerce = montajes.filter((m) => m.canal === "Ecommerce - Web").length;
-    const canalEmpresas = montajes.filter((m) => m.canal === "Empresas / Coorporativo").length;
+    const canalEmpresas = montajes.filter(
+      (m) => m.canal === "Empresas - Corporativo" || m.canal === "Empresas / Coorporativo"
+    ).length;
+    const canalSacWhatsapp = montajes.filter(
+      (m) => m.canal === "SAC - ATCN WhatsApp"
+    ).length;
 
     return {
       totalOrdenes,
@@ -1353,7 +1359,7 @@ export default function TecnicosDashboardPage() {
       cargaPorTecnico,
       totalAsignadasPortal,
       sinAsignarCount,
-      canales: { canalTienda, canalEcommerce, canalEmpresas }
+      canales: { canalTienda, canalEcommerce, canalEmpresas, canalSacWhatsapp }
     };
   }, [montajes]);
 
@@ -1607,6 +1613,9 @@ export default function TecnicosDashboardPage() {
             </div>
             <span className="text-xs text-neutral-700 block mt-1 font-mono font-semibold truncate">
               {metrics.canales.canalEmpresas} Emp · {metrics.canales.canalEcommerce} Web
+              {metrics.canales.canalSacWhatsapp > 0
+                ? ` · ${metrics.canales.canalSacWhatsapp} SAC`
+                : ""}
             </span>
           </div>
 
@@ -1727,7 +1736,7 @@ export default function TecnicosDashboardPage() {
                 </div>
               </div>
 
-              {/* Canales: Tienda, Ecommerce, Empresas */}
+              {/* Canales: 4 secciones con iconos */}
               <div className="p-3 bg-[#FAF6EE] rounded-lg border-2 border-black shadow-[2px_2px_0px_#000] space-y-2 text-xs">
                 <span className="font-heading font-extrabold text-black block text-[11px] uppercase">
                   Origen por Canal Comercial:
@@ -1746,9 +1755,15 @@ export default function TecnicosDashboardPage() {
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-neutral-800 flex items-center gap-1.5 font-medium">
-                    <Building2 className="w-3.5 h-3.5 text-black" /> Empresas / Corporativo:
+                    <Building2 className="w-3.5 h-3.5 text-black" /> Empresas - Corporativo:
                   </span>
                   <strong className="text-black font-mono font-bold">{metrics.canales.canalEmpresas} pedidos</strong>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-neutral-800 flex items-center gap-1.5 font-medium">
+                    <MessageCircle className="w-3.5 h-3.5 text-black" /> SAC - ATCN WhatsApp:
+                  </span>
+                  <strong className="text-black font-mono font-bold">{metrics.canales.canalSacWhatsapp} pedidos</strong>
                 </div>
               </div>
             </div>
@@ -2021,7 +2036,16 @@ export default function TecnicosDashboardPage() {
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FAF6EE] hover:bg-[#FFD23F] border border-black text-[11px] font-mono font-bold text-black shadow-[1px_1px_0px_#000] cursor-pointer transition-colors whitespace-nowrap max-w-full"
                         title="Filtrar por este vendedor"
                       >
-                        <ShoppingBag className="w-3 h-3 text-black shrink-0" />
+                        {order.canal === "Ecommerce - Web" ? (
+                          <Globe className="w-3 h-3 text-black shrink-0" />
+                        ) : order.canal === "Empresas - Corporativo" ||
+                          order.canal === "Empresas / Coorporativo" ? (
+                          <Building2 className="w-3 h-3 text-black shrink-0" />
+                        ) : order.canal === "SAC - ATCN WhatsApp" ? (
+                          <MessageCircle className="w-3 h-3 text-black shrink-0" />
+                        ) : (
+                          <ShoppingBag className="w-3 h-3 text-black shrink-0" />
+                        )}
                         <span className="truncate">{order.vendedor}</span>
                       </button>
                       <span className="text-[11px] text-neutral-600 font-mono font-semibold leading-tight">

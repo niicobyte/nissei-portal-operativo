@@ -13,6 +13,9 @@ import {
   Plus,
   Trash2,
   ShoppingBag,
+  Building2,
+  Globe,
+  MessageCircle,
   User,
   Wrench,
   AlertCircle,
@@ -118,10 +121,30 @@ function getCurrentHHMM(): string {
   return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
 }
 
+type SalesChannelOption =
+  | "Tienda"
+  | "Ecommerce - Web"
+  | "Empresas - Corporativo"
+  | "SAC - ATCN WhatsApp";
+
+function normalizeSalesChannel(raw?: string): SalesChannelOption {
+  const low = String(raw || "").trim().toLowerCase();
+  if (low.includes("whatsapp") || low.includes("atcn") || (low.includes("sac") && !low.includes("web"))) {
+    return "SAC - ATCN WhatsApp";
+  }
+  if (low.includes("web") || low.includes("ecom")) {
+    return "Ecommerce - Web";
+  }
+  if (low.includes("empres") || low.includes("corp")) {
+    return "Empresas - Corporativo";
+  }
+  return "Tienda";
+}
+
 interface TecnicosNuevoDraft {
   salesAgent: string;
   customSalesAgent: string;
-  salesChannel: "Tienda" | "Ecommerce - Web" | "Empresas / Coorporativo";
+  salesChannel: SalesChannelOption;
   nroRegistroInterno: string;
   invoiceDate: string;
   invoiceTime?: string;
@@ -187,7 +210,7 @@ export default function NuevoIngresoMontajePage() {
   // 1. APARTADO DE VENDEDOR & CANAL COMERCIAL
   const [salesAgent, setSalesAgent] = useState<string>(LISTA_VENDEDORES_REALES[0]); // "Helen Rivarola"
   const [customSalesAgent, setCustomSalesAgent] = useState<string>("");
-  const [salesChannel, setSalesChannel] = useState<"Tienda" | "Ecommerce - Web" | "Empresas / Coorporativo">("Tienda");
+  const [salesChannel, setSalesChannel] = useState<SalesChannelOption>("Tienda");
   const [nroRegistroInterno, setNroRegistroInterno] = useState<string>("");
   const [invoiceDate, setInvoiceDate] = useState<string>(todayStr);
   const [invoiceTime, setInvoiceTime] = useState<string>(() => getCurrentHHMM());
@@ -304,9 +327,10 @@ export default function NuevoIngresoMontajePage() {
   );
 
   const canalOptions: CleanSelectOption[] = [
-    { value: "Tienda", label: "Tienda" },
-    { value: "Ecommerce - Web", label: "Ecommerce - Web" },
-    { value: "Empresas / Coorporativo", label: "Empresas / Coorporativo" },
+    { value: "Tienda", label: "Tienda", icon: <ShoppingBag className="w-4 h-4" /> },
+    { value: "Ecommerce - Web", label: "Ecommerce - Web", icon: <Globe className="w-4 h-4" /> },
+    { value: "Empresas - Corporativo", label: "Empresas - Corporativo", icon: <Building2 className="w-4 h-4" /> },
+    { value: "SAC - ATCN WhatsApp", label: "SAC - ATCN WhatsApp", icon: <MessageCircle className="w-4 h-4" /> },
   ];
 
   const categoriaOptions: CleanSelectOption[] =
@@ -394,7 +418,7 @@ export default function NuevoIngresoMontajePage() {
       if (hasContent) {
         if (saved.salesAgent) setSalesAgent(saved.salesAgent);
         if (typeof saved.customSalesAgent === "string") setCustomSalesAgent(saved.customSalesAgent);
-        if (saved.salesChannel) setSalesChannel(saved.salesChannel);
+        if (saved.salesChannel) setSalesChannel(normalizeSalesChannel(saved.salesChannel));
         if (typeof saved.nroRegistroInterno === "string") setNroRegistroInterno(saved.nroRegistroInterno);
         if (saved.invoiceDate) setInvoiceDate(saved.invoiceDate);
         if (typeof saved.invoiceTime === "string" && saved.invoiceTime) setInvoiceTime(saved.invoiceTime);
@@ -431,7 +455,7 @@ export default function NuevoIngresoMontajePage() {
           if (pres && Array.isArray(pres.componentes) && pres.componentes.length > 0) {
             if (pres.cliente) setClientName(pres.cliente);
             if (pres.vendedor) setSalesAgent(pres.vendedor);
-            if (pres.canal) setSalesChannel(pres.canal);
+            if (pres.canal) setSalesChannel(normalizeSalesChannel(pres.canal));
             if (pres.tipoServicio) setTipoServicio(pres.tipoServicio);
             if (pres.observaciones) setObservations(pres.observaciones);
             setComponents(normalizeDraftComponents(pres.componentes));
@@ -1209,18 +1233,14 @@ export default function NuevoIngresoMontajePage() {
                     value={salesAgent}
                     onChange={(val, area) => {
                       setSalesAgent(val);
-                      if (area === "Ventas Corp") {
-                        setSalesChannel("Empresas / Coorporativo");
-                      } else if (area === "SAC - Web") {
-                        setSalesChannel("Ecommerce - Web");
-                      } else if (area === "Ventas Tienda") {
-                        setSalesChannel("Tienda");
+                      if (area) {
+                        setSalesChannel(area);
                       }
                     }}
                   />
                 </div>
 
-                {/* Canal de Venta: Tienda, Ecommerce - Web, Empresas / Coorporativo */}
+                {/* Canal de Venta: 4 secciones con iconos */}
                 <div>
                   <label className="text-xs sm:text-sm text-black font-heading font-extrabold block mb-1.5">
                     Canal de Venta

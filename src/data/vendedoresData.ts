@@ -1,10 +1,55 @@
-// Catálogo y Persistencia de Vendedores Comerciales (Ventas Corp y Ventas Tienda)
+// Catálogo y Persistencia de Vendedores Comerciales
+// 4 Secciones unificadas: Tienda, Ecommerce - Web, Empresas - Corporativo y SAC - ATCN WhatsApp
 // Módulo ligero y aislado sin datos de clientes ni órdenes internas para uso seguro en rutas públicas (/armar-pc)
 
-export type AreaVendedor = "Ventas Tienda" | "Ventas Corp" | "SAC - Web";
+export type AreaVendedor =
+  | "Tienda"
+  | "Ecommerce - Web"
+  | "Empresas - Corporativo"
+  | "SAC - ATCN WhatsApp";
+
+export function normalizeAreaVendedor(val: unknown): AreaVendedor | null {
+  if (typeof val !== "string") return null;
+  const trimmed = val.trim();
+  if (!trimmed) return null;
+  const low = trimmed.toLowerCase();
+
+  if (trimmed === "Tienda" || low === "ventas tienda" || low === "tienda") {
+    return "Tienda";
+  }
+  if (
+    trimmed === "Ecommerce - Web" ||
+    low === "sac - web" ||
+    low === "ecommerce - web" ||
+    low === "ecommerce" ||
+    low === "web"
+  ) {
+    return "Ecommerce - Web";
+  }
+  if (
+    trimmed === "Empresas - Corporativo" ||
+    trimmed === "Empresas / Coorporativo" ||
+    trimmed === "Empresas / Corporativo" ||
+    low === "ventas corp" ||
+    low === "corporativo" ||
+    low === "empresas"
+  ) {
+    return "Empresas - Corporativo";
+  }
+  if (
+    trimmed === "SAC - ATCN WhatsApp" ||
+    (low.includes("sac") && low.includes("whatsapp")) ||
+    low.includes("atcn") ||
+    low === "whatsapp"
+  ) {
+    return "SAC - ATCN WhatsApp";
+  }
+
+  return null;
+}
 
 export function isValidAreaVendedor(val: unknown): val is AreaVendedor {
-  return val === "Ventas Tienda" || val === "Ventas Corp" || val === "SAC - Web";
+  return normalizeAreaVendedor(val) !== null;
 }
 
 export interface VendedorItem {
@@ -72,13 +117,19 @@ function sanitizeSellerName(raw: string): string {
 }
 
 /**
- * Obtiene la lista completa de vendedores categorizados por área ("Ventas Tienda", "Ventas Corp" o "SAC - Web").
- * Combina la base oficial con los vendedores agregados dinámicamente con persistencia en localStorage.
+ * Obtiene la lista completa de vendedores categorizados por las 4 secciones comerciales:
+ * "Tienda", "Ecommerce - Web", "Empresas - Corporativo" y "SAC - ATCN WhatsApp".
  */
 export function getStoredVendedoresConArea(): VendedorItem[] {
   const baseList: VendedorItem[] = [
-    ...VENDEDORES_CORP_BASE.map((nombre) => ({ nombre, area: "Ventas Corp" as AreaVendedor })),
-    ...VENDEDORES_TIENDA_BASE.map((nombre) => ({ nombre, area: "Ventas Tienda" as AreaVendedor }))
+    ...VENDEDORES_CORP_BASE.map((nombre) => ({
+      nombre,
+      area: "Empresas - Corporativo" as AreaVendedor,
+    })),
+    ...VENDEDORES_TIENDA_BASE.map((nombre) => ({
+      nombre,
+      area: "Tienda" as AreaVendedor,
+    })),
   ];
 
   if (typeof window === "undefined") return baseList;
@@ -90,18 +141,16 @@ export function getStoredVendedoresConArea(): VendedorItem[] {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
         customList = parsed
-          .filter(
-            (item) =>
-              item &&
-              typeof item.nombre === "string" &&
-              !isGenericOrExcludedSeller(item.nombre) &&
-              isValidAreaVendedor(item.area)
-          )
-          .map((item) => ({
-            nombre: sanitizeSellerName(item.nombre),
-            area: item.area as AreaVendedor,
-          }))
-          .filter((item) => Boolean(item.nombre));
+          .map((item) => {
+            if (!item || typeof item.nombre !== "string") return null;
+            if (isGenericOrExcludedSeller(item.nombre)) return null;
+            const normArea = normalizeAreaVendedor(item.area);
+            if (!normArea) return null;
+            const cleanNombre = sanitizeSellerName(item.nombre);
+            if (!cleanNombre) return null;
+            return { nombre: cleanNombre, area: normArea };
+          })
+          .filter((item): item is VendedorItem => item !== null);
       }
     }
 
@@ -123,7 +172,7 @@ export function getStoredVendedoresConArea(): VendedorItem[] {
             );
             customList.push({
               nombre: clean,
-              area: isCorp ? "Ventas Corp" : "Ventas Tienda"
+              area: isCorp ? "Empresas - Corporativo" : "Tienda",
             });
           }
         });
@@ -155,7 +204,7 @@ export function addCustomVendedorConArea(nombre: string, area: AreaVendedor): Ve
     return getStoredVendedoresConArea();
   }
 
-  const validArea: AreaVendedor = isValidAreaVendedor(area) ? area : "Ventas Tienda";
+  const validArea: AreaVendedor = normalizeAreaVendedor(area) || "Tienda";
   const current = getStoredVendedoresConArea();
   const existingIdx = current.findIndex(
     (v) => v.nombre.toLowerCase() === cleanNombre.toLowerCase()
@@ -201,7 +250,7 @@ export function addCustomVendedorConArea(nombre: string, area: AreaVendedor): Ve
 
 /**
  * Hidrata los vendedores personalizados desde MySQL (portal_config) y los fusiona con localStorage
- * para que los nuevos vendedores (incluyendo SAC - Web) se compartan entre estaciones de trabajo.
+ * para que los nuevos vendedores se compartan entre estaciones de trabajo.
  */
 export async function hydrateVendedoresFromCloud(): Promise<VendedorItem[]> {
   if (typeof window === "undefined" || window.location.pathname.startsWith("/armar-pc")) {
@@ -218,18 +267,16 @@ export async function hydrateVendedoresFromCloud(): Promise<VendedorItem[]> {
     }
 
     const sanitizedCloud: VendedorItem[] = cloudList
-      .filter(
-        (item: any) =>
-          item &&
-          typeof item.nombre === "string" &&
-          !isGenericOrExcludedSeller(item.nombre) &&
-          isValidAreaVendedor(item.area)
-      )
-      .map((item: any) => ({
-        nombre: sanitizeSellerName(item.nombre),
-        area: item.area as AreaVendedor,
-      }))
-      .filter((item: VendedorItem) => Boolean(item.nombre));
+      .map((item: any) => {
+        if (!item || typeof item.nombre !== "string") return null;
+        if (isGenericOrExcludedSeller(item.nombre)) return null;
+        const normArea = normalizeAreaVendedor(item.area);
+        if (!normArea) return null;
+        const cleanNombre = sanitizeSellerName(item.nombre);
+        if (!cleanNombre) return null;
+        return { nombre: cleanNombre, area: normArea };
+      })
+      .filter((item: VendedorItem | null): item is VendedorItem => item !== null);
 
     const current = getStoredVendedoresConArea();
     const map = new Map<string, VendedorItem>();
@@ -272,6 +319,6 @@ export function addCustomVendedor(nuevoVendedor: string): string[] {
   );
   return addCustomVendedorConArea(
     clean,
-    isCorp ? "Ventas Corp" : "Ventas Tienda"
+    isCorp ? "Empresas - Corporativo" : "Tienda"
   ).map((v) => v.nombre);
 }

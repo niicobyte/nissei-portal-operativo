@@ -461,7 +461,9 @@ export default function ArmarPcPresupuestadorPage() {
   const [vendedores, setVendedores] = useState<string[]>(LISTA_VENDEDORES_REALES);
   const [selectedVendedor, setSelectedVendedor] = useState<string>("");
   const [selectedArea, setSelectedArea] = useState<AreaVendedor | null>(null);
-  const [selectedCanal, setSelectedCanal] = useState<"Tienda" | "Ecommerce - Web" | "Empresas / Coorporativo">("Tienda");
+  const [selectedCanal, setSelectedCanal] = useState<
+    "Tienda" | "Ecommerce - Web" | "Empresas - Corporativo" | "SAC - ATCN WhatsApp"
+  >("Tienda");
   const [clienteNombre, setClienteNombre] = useState<string>("");
   const [observacionesPresupuesto, setObservacionesPresupuesto] = useState<string>("");
   const [tipoCambio, setTipoCambio] = useState<number>(TIPO_CAMBIO_PYG_DEFECTO);
@@ -969,8 +971,8 @@ export default function ArmarPcPresupuestadorPage() {
   // - Ventas Tienda: Servicio de Montaje & QA tiene tarifa fija única de US$ 58,77
   const COSTO_MONTAJE_TIENDA_USD = 58.77;
   const isCorpVendedor = useMemo(() => {
-    if (selectedArea === "Ventas Corp") return true;
-    if (selectedArea === "Ventas Tienda" || selectedArea === "SAC - Web") return false;
+    if (selectedArea === "Empresas - Corporativo") return true;
+    if (selectedArea) return false;
     const clean = selectedVendedor.trim().toLowerCase();
     return Boolean(clean && VENDEDORES_CORP_BASE.some((v) => v.toLowerCase() === clean));
   }, [selectedArea, selectedVendedor]);
@@ -4210,16 +4212,10 @@ export default function ArmarPcPresupuestadorPage() {
                       (VENDEDORES_CORP_BASE.some(
                         (v) => v.toLowerCase() === nuevoVendedor.trim().toLowerCase()
                       )
-                        ? "Ventas Corp"
-                        : "Ventas Tienda");
+                        ? "Empresas - Corporativo"
+                        : "Tienda");
                     setSelectedArea(resolvedArea);
-                    if (resolvedArea === "Ventas Corp") {
-                      setSelectedCanal("Empresas / Coorporativo");
-                    } else if (resolvedArea === "SAC - Web") {
-                      setSelectedCanal("Ecommerce - Web");
-                    } else {
-                      setSelectedCanal("Tienda");
-                    }
+                    setSelectedCanal(resolvedArea);
                   }}
                 />
               </div>
@@ -7150,7 +7146,7 @@ export default function ArmarPcPresupuestadorPage() {
       onClose={() => setIsThermalPrintModalOpen(false)}
       data={{
         vendedor: selectedVendedor || "Salón de Ventas",
-        areaVendedor: selectedArea || (isCorpVendedor ? "Ventas Corp" : "Ventas Tienda"),
+        areaVendedor: selectedArea || (isCorpVendedor ? "Empresas - Corporativo" : "Tienda"),
         cliente: clienteNombre.trim() || undefined,
         servicioMontajeNombre: isCorpVendedor ? "Bonificado / Gratis" : "Costo de servicio del montaje",
         servicioMontajePyg: costoMontajePyg,

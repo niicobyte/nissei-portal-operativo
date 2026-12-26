@@ -235,6 +235,13 @@ export interface IncidenciaComponenteMontaje {
   tecnico?: string;
 }
 
+export type CanalMontaje =
+  | "Tienda"
+  | "Ecommerce - Web"
+  | "Empresas - Corporativo"
+  | "Empresas / Coorporativo"
+  | "SAC - ATCN WhatsApp";
+
 export interface OrdenMontajeReal {
   id: string; // Ej: "MNT-966565"
   nro_reg: string; // Nro. Registro / Interno
@@ -243,7 +250,7 @@ export interface OrdenMontajeReal {
   fecha_montaje: string;
   facturasAdicionales?: FacturaAdicionalMontaje[];
   vendedor: string;
-  canal: "Tienda" | "Ecommerce - Web" | "Empresas / Coorporativo";
+  canal: CanalMontaje;
   estado: "Entregado" | "Rev. Cerrado" | "En Proceso" | "Pendiente";
   tipo_servicio: "Montaje" | "Expansion";
   cantidadEquipos: number; // 1 o 2 PCs completas para el cliente (ej. Prychen Wei 2, J.W.F. 2, Opalo 2)
@@ -1546,8 +1553,11 @@ function normalizeTecnicoMontaje(raw: string): OrdenMontajeReal["tecnico"] {
 
 function normalizeCanalMontaje(raw: string): OrdenMontajeReal["canal"] {
   const low = raw.trim().toLowerCase();
+  if (low.includes("whatsapp") || low.includes("atcn") || (low.includes("sac") && !low.includes("web"))) {
+    return "SAC - ATCN WhatsApp";
+  }
   if (low.includes("web") || low.includes("ecom")) return "Ecommerce - Web";
-  if (low.includes("empres") || low.includes("corp")) return "Empresas / Coorporativo";
+  if (low.includes("empres") || low.includes("corp")) return "Empresas - Corporativo";
   return "Tienda";
 }
 

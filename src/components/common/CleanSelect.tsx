@@ -265,7 +265,7 @@ export function CleanSelect({
                       {opt.icon && (
                         <span
                           className={`shrink-0 ${
-                            isSelected ? "text-white" : "text-zinc-500"
+                            isSelected ? "text-[#FFD23F]" : "text-black"
                           }`}
                         >
                           {opt.icon}
