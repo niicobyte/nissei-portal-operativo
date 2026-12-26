@@ -970,7 +970,7 @@ export default function ArmarPcPresupuestadorPage() {
   const COSTO_MONTAJE_TIENDA_USD = 58.77;
   const isCorpVendedor = useMemo(() => {
     if (selectedArea === "Ventas Corp") return true;
-    if (selectedArea === "Ventas Tienda") return false;
+    if (selectedArea === "Ventas Tienda" || selectedArea === "SAC - Web") return false;
     const clean = selectedVendedor.trim().toLowerCase();
     return Boolean(clean && VENDEDORES_CORP_BASE.some((v) => v.toLowerCase() === clean));
   }, [selectedArea, selectedVendedor]);
@@ -4215,6 +4215,8 @@ export default function ArmarPcPresupuestadorPage() {
                     setSelectedArea(resolvedArea);
                     if (resolvedArea === "Ventas Corp") {
                       setSelectedCanal("Empresas / Coorporativo");
+                    } else if (resolvedArea === "SAC - Web") {
+                      setSelectedCanal("Ecommerce - Web");
                     } else {
                       setSelectedCanal("Tienda");
                     }

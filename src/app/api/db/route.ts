@@ -479,6 +479,7 @@ async function handlePost(req: NextRequest, meta: { action?: string }) {
       const ALLOWED_CONFIG_KEYS = new Set([
         "recepcion_tecnicos_lista",
         "recepcion_accesorios_por_tipo",
+        "montajes_vendedores_categorizados",
       ]);
       const cleanKey = String(configKey || "").trim();
       if (!ALLOWED_CONFIG_KEYS.has(cleanKey)) {

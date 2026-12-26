@@ -1211,6 +1211,8 @@ export default function NuevoIngresoMontajePage() {
                       setSalesAgent(val);
                       if (area === "Ventas Corp") {
                         setSalesChannel("Empresas / Coorporativo");
+                      } else if (area === "SAC - Web") {
+                        setSalesChannel("Ecommerce - Web");
                       } else if (area === "Ventas Tienda") {
                         setSalesChannel("Tienda");
                       }

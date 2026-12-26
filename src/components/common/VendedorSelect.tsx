@@ -8,6 +8,7 @@ import {
   X,
   Plus,
   Building2,
+  Globe,
   ShoppingBag,
   User,
   AlertCircle
@@ -16,7 +17,8 @@ import {
   AreaVendedor,
   VendedorItem,
   getStoredVendedoresConArea,
-  addCustomVendedorConArea
+  addCustomVendedorConArea,
+  hydrateVendedoresFromCloud
 } from "@/data/vendedoresData";
 
 interface VendedorSelectProps {
@@ -54,12 +56,14 @@ export function VendedorSelect({
 
   useEffect(() => {
     reloadVendedores();
+    void hydrateVendedoresFromCloud().then(setVendedoresList);
   }, []);
 
   // Foco automático en el buscador al abrir el menú
   useEffect(() => {
     if (isOpen) {
       reloadVendedores();
+      void hydrateVendedoresFromCloud().then(setVendedoresList);
       const timer = setTimeout(() => {
         searchInputRef.current?.focus();
       }, 50);
@@ -126,22 +130,27 @@ export function VendedorSelect({
         (v) => v.nombre.toLowerCase() === clean.toLowerCase()
       ) || {
         nombre: clean,
-        area: (clean.toLowerCase().includes("corp") ? "Ventas Corp" : "Ventas Tienda") as AreaVendedor,
+        area: (clean.toLowerCase().includes("sac") || clean.toLowerCase().includes("web")
+          ? "SAC - Web"
+          : clean.toLowerCase().includes("corp")
+          ? "Ventas Corp"
+          : "Ventas Tienda") as AreaVendedor,
       }
     );
   }, [value, vendedoresList]);
 
   // Filtrado por buscador para subcategorías
-  const { corpItems, tiendaItems } = useMemo(() => {
+  const { corpItems, sacWebItems, tiendaItems } = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     const filtered = q
       ? vendedoresList.filter((v) => v.nombre.toLowerCase().includes(q))
       : vendedoresList;
 
     const corp = filtered.filter((v) => v.area === "Ventas Corp");
+    const sacWeb = filtered.filter((v) => v.area === "SAC - Web");
     const tienda = filtered.filter((v) => v.area === "Ventas Tienda");
 
-    return { corpItems: corp, tiendaItems: tienda };
+    return { corpItems: corp, sacWebItems: sacWeb, tiendaItems: tienda };
   }, [vendedoresList, searchQuery]);
 
   // Manejar creación de nuevo vendedor con nombre, apellido y área obligatoria
@@ -193,6 +202,8 @@ export function VendedorSelect({
             <User className="w-4 h-4 text-black shrink-0" />
           ) : currentItem.area === "Ventas Corp" ? (
             <Building2 className="w-4 h-4 text-black shrink-0" />
+          ) : currentItem.area === "SAC - Web" ? (
+            <Globe className="w-4 h-4 text-black shrink-0" />
           ) : (
             <ShoppingBag className="w-4 h-4 text-black shrink-0" />
           )}
@@ -206,10 +217,16 @@ export function VendedorSelect({
               className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full shrink-0 border border-black shadow-[1px_1px_0px_#000] ${
                 currentItem.area === "Ventas Corp"
                   ? "bg-[#2A9D8F] text-white"
+                  : currentItem.area === "SAC - Web"
+                  ? "bg-sky-200 text-black"
                   : "bg-[#FFD23F] text-black"
               }`}
             >
-              {currentItem.area === "Ventas Corp" ? "Corp" : "Tienda"}
+              {currentItem.area === "Ventas Corp"
+                ? "Corp"
+                : currentItem.area === "SAC - Web"
+                ? "SAC - Web"
+                : "Tienda"}
             </span>
           )}
         </div>
@@ -226,7 +243,7 @@ export function VendedorSelect({
         <div
           className={`absolute ${
             align === "right" ? "right-0" : "left-0"
-          } mt-2 w-full min-w-[260px] max-w-[calc(100vw-1.5rem)] sm:max-w-md bg-[#FFFDF9] rounded-xl border-2 border-black shadow-[4px_4px_0px_#000] overflow-hidden flex flex-col z-50 animate-in fade-in zoom-in-95 duration-150`}
+          } mt-2 w-full min-w-[290px] sm:min-w-[360px] max-w-[calc(100vw-1.5rem)] sm:max-w-lg bg-[#FFFDF9] rounded-xl border-2 border-black shadow-[4px_4px_0px_#000] overflow-hidden flex flex-col z-50 animate-in fade-in zoom-in-95 duration-150`}
         >
           {/* 1. Buscador Superior Fijo */}
           <div className="p-2.5 border-b-2 border-black bg-[#FAF6EE] shrink-0">
@@ -307,7 +324,7 @@ export function VendedorSelect({
                 <label className="text-[11px] font-heading font-extrabold text-black block mb-1.5">
                   Área Operativa Obligatoria *
                 </label>
-                <div className="grid grid-cols-1 xs:grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 xs:grid-cols-3 gap-2">
                   <button
                     type="button"
                     onClick={() => setNuevaArea("Ventas Tienda")}
@@ -319,7 +336,7 @@ export function VendedorSelect({
                   >
                     <ShoppingBag className="w-4 h-4 mb-1 text-black" />
                     <span className="text-[11px] font-heading font-extrabold">Ventas Tienda</span>
-                    <span className="text-[9px] font-mono text-neutral-700">
+                    <span className="text-[9px] font-mono text-neutral-700 leading-tight">
                       Tienda Física
                     </span>
                   </button>
@@ -333,10 +350,30 @@ export function VendedorSelect({
                         : "bg-white text-black hover:bg-[#FAF6EE]"
                     }`}
                   >
-                    <Building2 className="w-4 h-4 mb-1 text-black" />
+                    <Building2
+                      className={`w-4 h-4 mb-1 ${
+                        nuevaArea === "Ventas Corp" ? "text-white" : "text-black"
+                      }`}
+                    />
                     <span className="text-[11px] font-heading font-extrabold">Ventas Corp</span>
-                    <span className="text-[9px] font-mono opacity-90">
+                    <span className="text-[9px] font-mono opacity-90 leading-tight">
                       Corporativo &amp; Empresas
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setNuevaArea("SAC - Web")}
+                    className={`flex flex-col items-center justify-center p-2 rounded-lg border-2 border-black text-center transition-all cursor-pointer shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] ${
+                      nuevaArea === "SAC - Web"
+                        ? "bg-sky-200 text-black"
+                        : "bg-white text-black hover:bg-[#FAF6EE]"
+                    }`}
+                  >
+                    <Globe className="w-4 h-4 mb-1 text-black" />
+                    <span className="text-[11px] font-heading font-extrabold">SAC - Web</span>
+                    <span className="text-[9px] font-mono text-neutral-700 leading-tight">
+                      Ecommerce &amp; Online
                     </span>
                   </button>
                 </div>
@@ -406,10 +443,65 @@ export function VendedorSelect({
                 </div>
               )}
 
+              {/* 2b. Subcategoría: SAC - WEB */}
+              {sacWebItems.length > 0 && (
+                <div className="mb-2">
+                  <div
+                    className={`flex items-center justify-between px-2 py-1 text-[11px] font-mono font-bold text-black uppercase tracking-wider select-none ${
+                      corpItems.length > 0 ? "mt-1 pt-1 border-t-2 border-black border-dashed" : ""
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <Globe className="w-3.5 h-3.5 text-black" />
+                      <span>SAC - Web ({sacWebItems.length})</span>
+                    </div>
+                    <span className="text-[10px] font-mono font-bold text-black bg-sky-200 px-1.5 py-0.2 rounded border border-black shadow-[1px_1px_0px_#000]">
+                      SAC · Web
+                    </span>
+                  </div>
+
+                  <div className="space-y-1 mt-1">
+                    {sacWebItems.map((item) => {
+                      const isSelected =
+                        item.nombre.toLowerCase() === value.trim().toLowerCase();
+                      return (
+                        <button
+                          key={item.nombre}
+                          type="button"
+                          onClick={() => {
+                            onChange(item.nombre, item.area);
+                            setSearchQuery("");
+                            setIsOpen(false);
+                          }}
+                          className={`flex items-center justify-between w-full px-3 py-2 text-xs sm:text-sm font-heading font-extrabold rounded-lg text-left border-2 transition-all cursor-pointer ${
+                            isSelected
+                              ? "bg-black text-[#FFD23F] border-black shadow-[1px_1px_0px_#000]"
+                              : "border-transparent text-black hover:border-black hover:bg-[#FAF6EE]"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 truncate">
+                            <span className="truncate">{item.nombre}</span>
+                          </div>
+                          {isSelected && (
+                            <Check className="w-4 h-4 text-[#FFD23F] shrink-0 stroke-[3]" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* 3. Subcategoría: VENTAS TIENDA */}
               {tiendaItems.length > 0 && (
                 <div className="mb-1">
-                  <div className="flex items-center justify-between px-2 py-1 text-[11px] font-mono font-bold text-black tracking-wider uppercase select-none mt-1 pt-1 border-t-2 border-black border-dashed">
+                  <div
+                    className={`flex items-center justify-between px-2 py-1 text-[11px] font-mono font-bold text-black tracking-wider uppercase select-none ${
+                      corpItems.length > 0 || sacWebItems.length > 0
+                        ? "mt-1 pt-1 border-t-2 border-black border-dashed"
+                        : ""
+                    }`}
+                  >
                     <div className="flex items-center gap-1.5">
                       <ShoppingBag className="w-3.5 h-3.5 text-black" />
                       <span>Ventas Tienda ({tiendaItems.length})</span>
@@ -452,7 +544,7 @@ export function VendedorSelect({
               )}
 
               {/* Si no hay resultados de búsqueda */}
-              {corpItems.length === 0 && tiendaItems.length === 0 && (
+              {corpItems.length === 0 && sacWebItems.length === 0 && tiendaItems.length === 0 && (
                 <div className="py-4 px-3 text-center space-y-2">
                   <p className="text-xs text-neutral-600 font-medium">
                     No se encontró a &quot;{searchQuery}&quot;

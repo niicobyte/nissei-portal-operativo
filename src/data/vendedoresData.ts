@@ -1,7 +1,11 @@
 // Catálogo y Persistencia de Vendedores Comerciales (Ventas Corp y Ventas Tienda)
 // Módulo ligero y aislado sin datos de clientes ni órdenes internas para uso seguro en rutas públicas (/armar-pc)
 
-export type AreaVendedor = "Ventas Tienda" | "Ventas Corp";
+export type AreaVendedor = "Ventas Tienda" | "Ventas Corp" | "SAC - Web";
+
+export function isValidAreaVendedor(val: unknown): val is AreaVendedor {
+  return val === "Ventas Tienda" || val === "Ventas Corp" || val === "SAC - Web";
+}
 
 export interface VendedorItem {
   nombre: string;
@@ -68,7 +72,7 @@ function sanitizeSellerName(raw: string): string {
 }
 
 /**
- * Obtiene la lista completa de vendedores categorizados por área ("Ventas Tienda" o "Ventas Corp").
+ * Obtiene la lista completa de vendedores categorizados por área ("Ventas Tienda", "Ventas Corp" o "SAC - Web").
  * Combina la base oficial con los vendedores agregados dinámicamente con persistencia en localStorage.
  */
 export function getStoredVendedoresConArea(): VendedorItem[] {
@@ -91,7 +95,7 @@ export function getStoredVendedoresConArea(): VendedorItem[] {
               item &&
               typeof item.nombre === "string" &&
               !isGenericOrExcludedSeller(item.nombre) &&
-              (item.area === "Ventas Tienda" || item.area === "Ventas Corp")
+              isValidAreaVendedor(item.area)
           )
           .map((item) => ({
             nombre: sanitizeSellerName(item.nombre),
@@ -151,7 +155,7 @@ export function addCustomVendedorConArea(nombre: string, area: AreaVendedor): Ve
     return getStoredVendedoresConArea();
   }
 
-  const validArea: AreaVendedor = area === "Ventas Corp" ? "Ventas Corp" : "Ventas Tienda";
+  const validArea: AreaVendedor = isValidAreaVendedor(area) ? area : "Ventas Tienda";
   const current = getStoredVendedoresConArea();
   const existingIdx = current.findIndex(
     (v) => v.nombre.toLowerCase() === cleanNombre.toLowerCase()
@@ -176,12 +180,85 @@ export function addCustomVendedorConArea(nombre: string, area: AreaVendedor): Ve
         .slice(0, 150);
       localStorage.setItem(VENDEDORES_CON_AREA_STORAGE_KEY, JSON.stringify(customOnly));
       localStorage.setItem(VENDEDORES_STORAGE_KEY, JSON.stringify(updated.map((v) => v.nombre)));
+      if (!window.location.pathname.startsWith("/armar-pc")) {
+        void fetch("/api/db", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "SAVE_PORTAL_CONFIG",
+            configKey: "montajes_vendedores_categorizados",
+            configValue: customOnly,
+          }),
+        }).catch(() => {});
+      }
     } catch (e) {
       console.warn("Error guardando nuevo vendedor con área:", e);
     }
   }
 
   return updated;
+}
+
+/**
+ * Hidrata los vendedores personalizados desde MySQL (portal_config) y los fusiona con localStorage
+ * para que los nuevos vendedores (incluyendo SAC - Web) se compartan entre estaciones de trabajo.
+ */
+export async function hydrateVendedoresFromCloud(): Promise<VendedorItem[]> {
+  if (typeof window === "undefined" || window.location.pathname.startsWith("/armar-pc")) {
+    return getStoredVendedoresConArea();
+  }
+
+  try {
+    const res = await fetch("/api/db?module=portal_config", { cache: "no-store" });
+    if (!res.ok) return getStoredVendedoresConArea();
+    const json = await res.json().catch(() => null);
+    const cloudList = json?.data?.montajes_vendedores_categorizados;
+    if (!json?.ok || !Array.isArray(cloudList)) {
+      return getStoredVendedoresConArea();
+    }
+
+    const sanitizedCloud: VendedorItem[] = cloudList
+      .filter(
+        (item: any) =>
+          item &&
+          typeof item.nombre === "string" &&
+          !isGenericOrExcludedSeller(item.nombre) &&
+          isValidAreaVendedor(item.area)
+      )
+      .map((item: any) => ({
+        nombre: sanitizeSellerName(item.nombre),
+        area: item.area as AreaVendedor,
+      }))
+      .filter((item: VendedorItem) => Boolean(item.nombre));
+
+    const current = getStoredVendedoresConArea();
+    const map = new Map<string, VendedorItem>();
+    current.forEach((item) => map.set(item.nombre.trim().toLowerCase(), item));
+    sanitizedCloud.forEach((item) => {
+      const key = item.nombre.trim().toLowerCase();
+      if (key && !map.has(key)) {
+        map.set(key, item);
+      }
+    });
+
+    const merged = Array.from(map.values());
+    const customOnly = merged
+      .filter(
+        (v) =>
+          !VENDEDORES_CORP_BASE.includes(v.nombre) &&
+          !VENDEDORES_TIENDA_BASE.includes(v.nombre)
+      )
+      .slice(0, 150);
+
+    try {
+      localStorage.setItem(VENDEDORES_CON_AREA_STORAGE_KEY, JSON.stringify(customOnly));
+      localStorage.setItem(VENDEDORES_STORAGE_KEY, JSON.stringify(merged.map((v) => v.nombre)));
+    } catch {}
+
+    return merged;
+  } catch {
+    return getStoredVendedoresConArea();
+  }
 }
 
 export function getStoredVendedores(): string[] {
