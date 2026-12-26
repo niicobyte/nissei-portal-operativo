@@ -58,6 +58,17 @@ import {
 import { CleanSelect, CleanSelectOption } from "@/components/common/CleanSelect";
 import CategoryFilterSelect, { CategoryCountItem } from "@/components/common/CategoryFilterSelect";
 import { OrderSearchInput } from "@/components/common/OrderSearchInput";
+import {
+  RecepcionAnalyticsDashboard,
+  classifyTicketQcBucket,
+  getActiveTicketSlaDays,
+  getSlaBucketFromDays,
+  matchesDashboardBranch,
+  type AnalyticsCrossFilter,
+  type AnalyticsMetricsData,
+  type DashboardBranchFilter,
+  type DashboardViewMode,
+} from "@/components/recepcion/RecepcionAnalyticsDashboard";
 import { matchesCategoryFilter, normalizeComponentName } from "@/data/recepcionCategories";
 import {
   QUICK_ACCESSORIES_BY_TYPE_STORAGE_KEY,
@@ -769,7 +780,9 @@ export default function RecepcionDashboardPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const [sortBy, setSortBy] = useState<"ID_DESC" | "ID_ASC" | "CLIENTE_ASC" | "MARCA_ASC">("ID_DESC");
   const [currentPage, setCurrentPage] = useState(1);
-  const [dashboardView, setDashboardView] = useState<"OPERATIVO" | "LOGISTICA" | "TODOS">("OPERATIVO");
+  const [dashboardView, setDashboardView] = useState<DashboardViewMode>("TODOS");
+  const [dashboardBranch, setDashboardBranch] = useState<DashboardBranchFilter>("ALL");
+  const [analyticsFilter, setAnalyticsFilter] = useState<AnalyticsCrossFilter>(null);
 
   // Modales y notificaciones
   const [selectedTicket, setSelectedTicket] = useState<RecepcionTicket | null>(null);
@@ -2763,6 +2776,37 @@ ${dictamen.accText}`;
     return tickets;
   }, [tickets, viewScope]);
 
+  const branchPredicates = {
+    isIngresadoCde: isTicketIngresadoEnCde,
+    isEnCamino: isTicketEnCamino,
+  };
+
+  const cdeBranchCount = useMemo(
+    () =>
+      scopeTickets.filter((t) =>
+        matchesDashboardBranch(t, "CDE", branchPredicates)
+      ).length,
+    [scopeTickets]
+  );
+
+  const asuBranchCount = useMemo(
+    () =>
+      scopeTickets.filter((t) =>
+        matchesDashboardBranch(t, "ASU", branchPredicates)
+      ).length,
+    [scopeTickets]
+  );
+
+  const branchScopedTickets = useMemo(
+    () =>
+      dashboardBranch === "ALL"
+        ? scopeTickets
+        : scopeTickets.filter((t) =>
+            matchesDashboardBranch(t, dashboardBranch, branchPredicates)
+          ),
+    [scopeTickets, dashboardBranch]
+  );
+
   // Conteos totales por ámbito para las pestañas superiores
   const totalDanesa = useMemo(
     () => tickets.filter((t) => isTicketDanesa(t.cliente)).length,
@@ -2774,19 +2818,10 @@ ${dictamen.accText}`;
   );
   const totalUniversal = tickets.length;
 
-  // Métricas del ámbito seleccionado y analítica extendida para Dashboards
-  const metrics = useMemo(() => {
-    const list = scopeTickets;
+  // Métricas del ámbito + sede seleccionada y analítica extendida para Dashboards
+  const metrics = useMemo<AnalyticsMetricsData>(() => {
+    const list = branchScopedTickets;
     const total = list.length || 1;
-    const entregadas = list.filter((t) => (t.estado || "").toLowerCase() === "entregada").length;
-    const enReparacion = list.filter(
-      (t) =>
-        (t.estado || "").toLowerCase().includes("reparación") ||
-        (t.estado || "").toLowerCase().includes("asignad") ||
-        (t.estado || "").toLowerCase().includes("asignacion")
-    ).length;
-    const reparadas = list.filter((t) => (t.estado || "").toLowerCase() === "reparada").length;
-    const qc = list.filter((t) => (t.estado || "").toUpperCase() === "QC").length;
 
     // 1. Top marcas y categorías
     const brandCounts: Record<string, number> = {};
@@ -2827,104 +2862,34 @@ ${dictamen.accText}`;
     let sinReparoCount = 0;
 
     list.forEach((t) => {
-      const msg = (t.mensaje || "").toLowerCase();
-      const st = (t.estado || "").toLowerCase();
-      const dt = t.dictamenTipo || "";
-
-      if (
-        dt === "CAMBIO_NUEVO" ||
-        st.includes("cambio por nuevo") ||
-        /\b(?:cambi[oa]\s+por\s+nuevo|cambio\s+de\s+equipo|reemplazo\s+por\s+nuevo|unidad\s+nueva|swap)\b/i.test(msg)
-      ) {
-        cambioNuevoCount++;
-      } else if (
-        dt === "SIN_DEFECTO" ||
-        /\b(?:sin\s+defecto(?:s)?|no\s+presenta\s+falla(?:s)?|funcionamiento\s+normal)\b/i.test(msg)
-      ) {
-        sinDefectoCount++;
-      } else if (
-        dt === "RMA_PROVEEDOR" ||
-        dt === "NOTA_CREDITO" ||
-        st.includes("nota de crédito") ||
-        st.includes("rma") ||
-        /\b(?:nota\s+de\s+credito|rma|en\s+tramite\s+proveedor)\b/i.test(msg)
-      ) {
-        rmaCount++;
-      } else if (
-        dt.includes("PRESUPUESTO") ||
-        st.includes("presupuest") ||
-        /\b(?:presupuesto|ptto)\b/i.test(msg)
-      ) {
-        presupuestoCount++;
-      } else if (
-        st.includes("sin reparo") ||
-        dt.includes("SIN_REPARO") ||
-        /\b(?:sin\s+reparo|no\s+reparable|no\s+reparado)\b/i.test(msg)
-      ) {
-        sinReparoCount++;
-      } else if (
-        st.includes("reparada") ||
-        st.includes("entregad") ||
-        dt === "REPARADO_EXITO"
-      ) {
-        reparadoCount++;
-      }
+      const bucket = classifyTicketQcBucket(t);
+      if (bucket === "CAMBIO_NUEVO") cambioNuevoCount++;
+      else if (bucket === "SIN_DEFECTO") sinDefectoCount++;
+      else if (bucket === "RMA") rmaCount++;
+      else if (bucket === "PRESUPUESTO") presupuestoCount++;
+      else if (bucket === "SIN_REPARO") sinReparoCount++;
+      else if (bucket === "REPARADO") reparadoCount++;
     });
 
-    const topResolutions = [
-      {
-        name: "Reparado con Éxito",
-        count: reparadoCount,
-        pct: Math.round((reparadoCount / total) * 100 * 10) / 10,
-        barColor: "bg-emerald-500",
-        badge: "En Laboratorio",
-      },
-      {
-        name: "Cambio por Nuevo (Garantía)",
-        count: cambioNuevoCount,
-        pct: Math.round((cambioNuevoCount / total) * 100 * 10) / 10,
-        barColor: "bg-cyan-500",
-        badge: "Proveedor Oficial",
-      },
-      {
-        name: "Presupuesto / En Gestión",
-        count: presupuestoCount,
-        pct: Math.round((presupuestoCount / total) * 100 * 10) / 10,
-        barColor: "bg-purple-500",
-        badge: "Gestión Comercial",
-      },
-      {
-        name: "Sin Reparo / Irreparable",
-        count: sinReparoCount,
-        pct: Math.round((sinReparoCount / total) * 100 * 10) / 10,
-        barColor: "bg-rose-500",
-        badge: "Falla No Viable",
-      },
-      {
-        name: "Sin Defectos / Normal",
-        count: sinDefectoCount,
-        pct: Math.round((sinDefectoCount / total) * 100 * 10) / 10,
-        barColor: "bg-blue-500",
-        badge: "Test QC OK",
-      },
-      {
-        name: "Derivado a RMA / Proveedor",
-        count: rmaCount,
-        pct: Math.round((rmaCount / total) * 100 * 10) / 10,
-        barColor: "bg-amber-500",
-        badge: "Trámite Externo",
-      },
-    ];
-
-    const totalResueltosDirectos = reparadoCount + cambioNuevoCount + sinDefectoCount;
-    const totalEvaluadosQC = totalResueltosDirectos + sinReparoCount;
-    const tasaExitoQC = totalEvaluadosQC > 0
-      ? Math.round((totalResueltosDirectos / totalEvaluadosQC) * 100 * 10) / 10
-      : 92.5;
+    const positivosQcCount = reparadoCount + cambioNuevoCount + sinDefectoCount;
+    const totalCerradosQc =
+      reparadoCount +
+      cambioNuevoCount +
+      sinDefectoCount +
+      rmaCount +
+      sinReparoCount +
+      presupuestoCount;
+    const totalEvaluadosQC = positivosQcCount + sinReparoCount;
+    const tasaExitoQC =
+      totalEvaluadosQC > 0
+        ? Math.round((positivosQcCount / totalEvaluadosQC) * 100 * 10) / 10
+        : 0;
 
     // 3. Tiempos de Permanencia & Semáforo SATI (equipos activos no entregados)
-    const activeTickets = list.filter((t) => !(t.estado || "").toLowerCase().includes("entregad"));
-    const activeTotal = activeTickets.length || 1;
+    const activeTickets = list.filter(
+      (t) => !(t.estado || "").toLowerCase().includes("entregad")
+    );
+    const activeTotal = activeTickets.length;
     const now = new Date();
 
     let bandMenor15 = 0;
@@ -2936,103 +2901,30 @@ ${dictamen.accText}`;
     let countDias = 0;
 
     activeTickets.forEach((t) => {
-      const refDate = getEffectiveRetentionDate(t);
-      if (!refDate) return;
-      const diff = Math.max(0, Math.floor((now.getTime() - refDate.getTime()) / (1000 * 60 * 60 * 24)));
+      const diff = getActiveTicketSlaDays(t, getEffectiveRetentionDate, now);
+      if (diff === null) return;
       sumDias += diff;
       countDias++;
 
-      if (diff < 15) bandMenor15++;
-      else if (diff <= 30) band15a30++;
-      else if (diff <= 60) band31a60++;
-      else if (diff <= 90) band61a90++;
-      else bandMayor90++;
+      const slaBucket = getSlaBucketFromDays(diff);
+      if (slaBucket === "LT_15") bandMenor15++;
+      else if (slaBucket === "D15_30") band15a30++;
+      else if (slaBucket === "D31_60") band31a60++;
+      else if (slaBucket === "D61_90") band61a90++;
+      else if (slaBucket === "GT_90") bandMayor90++;
     });
 
-    const avgRetentionDays = countDias > 0 ? Math.round(sumDias / countDias) : 28;
-
-    const retentionBands = [
-      {
-        name: "< 15 días (Flujo Óptimo)",
-        count: bandMenor15,
-        pct: Math.round((bandMenor15 / activeTotal) * 100 * 10) / 10,
-        barColor: "bg-emerald-500",
-        filterKey: "TODOS" as const,
-      },
-      {
-        name: "15 - 30 días (Plazo Regular SATI)",
-        count: band15a30,
-        pct: Math.round((band15a30 / activeTotal) * 100 * 10) / 10,
-        barColor: "bg-blue-500",
-        filterKey: "TODOS" as const,
-      },
-      {
-        name: "31 - 60 días (Atención Requerida)",
-        count: band31a60,
-        pct: Math.round((band31a60 / activeTotal) * 100 * 10) / 10,
-        barColor: "bg-amber-500",
-        filterKey: "TODOS" as const,
-      },
-      {
-        name: "61 - 90 días (Demora Prolongada)",
-        count: band61a90,
-        pct: Math.round((band61a90 / activeTotal) * 100 * 10) / 10,
-        barColor: "bg-orange-500",
-        filterKey: "TODOS" as const,
-      },
-      {
-        name: "> 90 días (Vencido Depósito SATI)",
-        count: bandMayor90,
-        pct: Math.round((bandMayor90 / activeTotal) * 100 * 10) / 10,
-        barColor: "bg-rose-600",
-        filterKey: "A_DEPOSITO" as const,
-      },
-    ];
+    const avgRetentionDays = countDias > 0 ? Math.round(sumDias / countDias) : 0;
 
     // 4. Logística CDE ⇄ ASU
     const enCaminoCount = list.filter(isTicketEnCamino).length;
+    const enCaminoPct = Math.round((enCaminoCount / total) * 100 * 10) / 10;
     const recibidosAsuCount = list.filter(isTicketRecibido).length;
     const ingresadoCdeCount = list.filter(isTicketIngresadoEnCde).length;
     const faltaIngresarCount = list.filter(isTicketFaltaIngresar).length;
-    const entregadasTotalCount = list.filter((t) => (t.estado || "").toLowerCase().includes("entregad")).length;
-
-    const logisticsBands = [
-      {
-        name: "Recibidos en Depósito ASU",
-        count: recibidosAsuCount,
-        pct: Math.round((recibidosAsuCount / total) * 100 * 10) / 10,
-        barColor: "bg-emerald-600",
-        filterKey: "RECIBIDOS" as const,
-      },
-      {
-        name: "En Tránsito desde Casa Matriz CDE",
-        count: enCaminoCount,
-        pct: Math.round((enCaminoCount / total) * 100 * 10) / 10,
-        barColor: "bg-blue-600",
-        filterKey: "EN_CAMINO" as const,
-      },
-      {
-        name: "En Laboratorio Técnico Matriz CDE",
-        count: ingresadoCdeCount,
-        pct: Math.round((ingresadoCdeCount / total) * 100 * 10) / 10,
-        barColor: "bg-amber-500",
-        filterKey: "INGRESADO_CDE" as const,
-      },
-      {
-        name: "Pendientes de Envío a CDE",
-        count: faltaIngresarCount,
-        pct: Math.round((faltaIngresarCount / total) * 100 * 10) / 10,
-        barColor: "bg-purple-500",
-        filterKey: "FALTA_INGRESAR" as const,
-      },
-      {
-        name: "Entregas Efectivas al Cliente",
-        count: entregadasTotalCount,
-        pct: Math.round((entregadasTotalCount / total) * 100 * 10) / 10,
-        barColor: "bg-slate-700",
-        filterKey: "TODOS" as const,
-      },
-    ];
+    const entregadasTotalCount = list.filter((t) =>
+      (t.estado || "").toLowerCase().includes("entregad")
+    ).length;
 
     // 5. Clientes & Segmentación
     const danesaTotal = list.filter((t) => isTicketDanesa(t.cliente)).length;
@@ -3058,28 +2950,37 @@ ${dictamen.accText}`;
 
     return {
       total: list.length,
-      entregadas,
-      enReparacion,
-      reparadas,
-      qc,
-      topBrands,
-      topCategories,
-      topResolutions,
+      reparadoCount,
+      cambioNuevoCount,
+      sinDefectoCount,
+      rmaCount,
+      sinReparoCount,
+      presupuestoCount,
+      positivosQcCount,
+      totalCerradosQc,
       tasaExitoQC,
-      retentionBands,
-      avgRetentionDays,
+      enCaminoCount,
+      enCaminoPct,
+      recibidosAsuCount,
+      ingresadoCdeCount,
+      faltaIngresarCount,
+      entregadasTotalCount,
+      bandMenor15,
+      band15a30,
+      band31a60,
+      band61a90,
       bandMayor90,
       activeTotal,
-      logisticsBands,
-      enCaminoCount,
-      recibidosAsuCount,
+      avgRetentionDays,
+      topBrands,
+      topCategories,
+      topClients,
       danesaTotal,
       particularesTotal,
       danesaPct,
       particularesPct,
-      topClients,
     };
-  }, [scopeTickets]);
+  }, [branchScopedTickets]);
 
   // Conteos dinámicos del ámbito para los botones de flujo operativo
   const scopeEnCamino = useMemo(() => {
@@ -3188,7 +3089,53 @@ ${dictamen.accText}`;
 
   // Filtrado y ordenamiento de tickets
   const filteredTickets = useMemo(() => {
-    let result = scopeTickets;
+    let result = branchScopedTickets;
+
+    // 0. Filtro cruzado desde el Tablero de Analítica Neo-Brutalista
+    if (analyticsFilter) {
+      if (analyticsFilter.kind === "QC_POSITIVE") {
+        result = result.filter((t) => {
+          const b = classifyTicketQcBucket(t);
+          return b === "REPARADO" || b === "CAMBIO_NUEVO" || b === "SIN_DEFECTO";
+        });
+      } else if (analyticsFilter.kind === "QC") {
+        result = result.filter(
+          (t) => classifyTicketQcBucket(t) === analyticsFilter.value
+        );
+      } else if (analyticsFilter.kind === "SLA") {
+        const nowRef = new Date();
+        result = result.filter(
+          (t) =>
+            getSlaBucketFromDays(
+              getActiveTicketSlaDays(t, getEffectiveRetentionDate, nowRef)
+            ) === analyticsFilter.value
+        );
+      } else if (analyticsFilter.kind === "STAGE") {
+        if (analyticsFilter.value === "FALTA_INGRESAR") {
+          result = result.filter(isTicketFaltaIngresar);
+        } else if (analyticsFilter.value === "INGRESADO_CDE") {
+          result = result.filter(isTicketIngresadoEnCde);
+        } else if (analyticsFilter.value === "EN_CAMINO") {
+          result = result.filter(isTicketEnCamino);
+        } else if (analyticsFilter.value === "RECIBIDOS") {
+          result = result.filter(isTicketRecibido);
+        } else if (analyticsFilter.value === "ENTREGADAS") {
+          result = result.filter((t) =>
+            (t.estado || "").toLowerCase().includes("entregad")
+          );
+        }
+      } else if (analyticsFilter.kind === "BRAND") {
+        const target = analyticsFilter.value.trim().toUpperCase();
+        result = result.filter(
+          (t) => (t.marca || "OTRAS").trim().toUpperCase() === target
+        );
+      } else if (analyticsFilter.kind === "COMPONENT") {
+        const target = analyticsFilter.value.trim().toUpperCase();
+        result = result.filter(
+          (t) => (t.tipoComponente || "OTRO").trim().toUpperCase() === target
+        );
+      }
+    }
 
     // 1. Filtro de Tránsito / Flujo Operativo
     if (transitFilter === "EN_CAMINO") {
@@ -3244,7 +3191,8 @@ ${dictamen.accText}`;
 
     return result;
   }, [
-    scopeTickets,
+    branchScopedTickets,
+    analyticsFilter,
     transitFilter,
     recibidosDateFilter,
     statusFilter,
@@ -3259,6 +3207,8 @@ ${dictamen.accText}`;
     setCurrentPage(1);
   }, [
     viewScope,
+    dashboardBranch,
+    analyticsFilter,
     transitFilter,
     recibidosDateFilter,
     statusFilter,
@@ -3512,529 +3462,48 @@ ${dictamen.accText}`;
           </section>
         )}
 
-        {/* 5 KPIs Principales con datos reales (Neo-Brutalismo Retro) */}
-        <section className="grid grid-cols-1 xs:grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 sm:gap-3.5 2xl:gap-5">
-          <div className="bg-[#FFFDF9] p-3.5 sm:p-4 2xl:p-5 rounded-xl border-2 border-black shadow-[4px_4px_0px_#000] min-w-0">
-            <span className="text-xs font-mono font-bold uppercase tracking-wider text-black block truncate">
-              {viewScope === "DANESA"
-                ? "Envíos Danesa SA"
-                : viewScope === "CLIENTES_ASU"
-                ? "Órdenes Clientes ASU"
-                : "Total Órdenes SATI"}
-            </span>
-            <div className="flex items-baseline gap-1.5 sm:gap-2 flex-wrap mt-1 min-w-0">
-              <span className="text-2xl sm:text-3xl 2xl:text-4xl font-heading font-extrabold text-black tabular-nums">
-                {metrics.total.toLocaleString()}
-              </span>
-              <span className="text-[11px] sm:text-xs font-mono font-bold text-black bg-[#2A9D8F]/25 px-1.5 py-0.5 rounded border border-black shadow-[1px_1px_0px_#000] whitespace-nowrap">
-                {viewScope === "TODOS" ? "100% Real" : `de ${totalUniversal.toLocaleString()} tot.`}
-              </span>
-            </div>
-            <span className="text-xs font-mono text-neutral-600 font-bold block mt-1 truncate">
-              {viewScope === "DANESA"
-                ? "Nuestra Sucursal ASU"
-                : viewScope === "CLIENTES_ASU"
-                ? "Clientes Particulares ASU"
-                : "Base SATI CDE"}
-            </span>
-          </div>
-
-          <div className="bg-[#FFFDF9] p-3.5 sm:p-4 2xl:p-5 rounded-xl border-2 border-black shadow-[4px_4px_0px_#000] min-w-0">
-            <span className="text-xs font-mono font-bold uppercase tracking-wider text-black block truncate">Entregadas al Cliente</span>
-            <div className="flex items-baseline gap-1.5 sm:gap-2 flex-wrap mt-1 min-w-0">
-              <span className="text-2xl sm:text-3xl 2xl:text-4xl font-heading font-extrabold text-[#2A9D8F] tabular-nums">
-                {metrics.entregadas.toLocaleString()}
-              </span>
-              <span className="text-[11px] sm:text-xs font-mono font-bold text-black bg-[#2A9D8F]/25 px-1.5 py-0.5 rounded border border-black shadow-[1px_1px_0px_#000] tabular-nums">
-                {Math.round((metrics.entregadas / metrics.total) * 100)}%
-              </span>
-            </div>
-            <span className="text-xs font-mono text-neutral-600 font-bold block mt-1 truncate">Completadas con Éxito</span>
-          </div>
-
-          <div className="bg-[#FFFDF9] p-3.5 sm:p-4 2xl:p-5 rounded-xl border-2 border-black shadow-[4px_4px_0px_#000] min-w-0">
-            <span className="text-xs font-mono font-bold uppercase tracking-wider text-black block truncate">En Reparación en Taller</span>
-            <div className="flex items-baseline gap-1.5 sm:gap-2 flex-wrap mt-1 min-w-0">
-              <span className="text-2xl sm:text-3xl 2xl:text-4xl font-heading font-extrabold text-amber-700 tabular-nums">
-                {metrics.enReparacion.toLocaleString()}
-              </span>
-              <span className="text-[11px] sm:text-xs font-mono font-bold text-black bg-[#FFD23F]/40 px-1.5 py-0.5 rounded border border-black shadow-[1px_1px_0px_#000] tabular-nums">
-                {Math.round((metrics.enReparacion / metrics.total) * 100)}%
-              </span>
-            </div>
-            <span className="text-xs font-mono text-neutral-600 font-bold block mt-1 truncate">En Bancos Técnicos</span>
-          </div>
-
-          <div className="bg-[#FFFDF9] p-3.5 sm:p-4 2xl:p-5 rounded-xl border-2 border-black shadow-[4px_4px_0px_#000] min-w-0">
-            <span className="text-xs font-mono font-bold uppercase tracking-wider text-black block truncate">Reparadas / Listas Entrega</span>
-            <div className="flex items-baseline gap-1.5 sm:gap-2 flex-wrap mt-1 min-w-0">
-              <span className="text-2xl sm:text-3xl 2xl:text-4xl font-heading font-extrabold text-sky-700 tabular-nums">
-                {metrics.reparadas.toLocaleString()}
-              </span>
-              <span className="text-[11px] sm:text-xs font-mono font-bold text-black bg-sky-200 px-1.5 py-0.5 rounded border border-black shadow-[1px_1px_0px_#000] tabular-nums">
-                {Math.round((metrics.reparadas / metrics.total) * 100)}%
-              </span>
-            </div>
-            <span className="text-xs font-mono text-neutral-600 font-bold block mt-1 truncate">Listas para Notificar</span>
-          </div>
-
-          <div className="xs:col-span-2 md:col-span-1 bg-[#FFFDF9] p-3.5 sm:p-4 2xl:p-5 rounded-xl border-2 border-black shadow-[4px_4px_0px_#000] min-w-0">
-            <span className="text-xs font-mono font-bold uppercase tracking-wider text-black block truncate">En Control Calidad (QC)</span>
-            <div className="flex items-baseline gap-1.5 sm:gap-2 flex-wrap mt-1 min-w-0">
-              <span className="text-2xl sm:text-3xl 2xl:text-4xl font-heading font-extrabold text-purple-700 tabular-nums">
-                {metrics.qc}
-              </span>
-              <span className="text-[11px] sm:text-xs font-mono font-bold text-black bg-purple-200 px-1.5 py-0.5 rounded border border-black shadow-[1px_1px_0px_#000] tabular-nums">
-                {Math.round((metrics.qc / metrics.total) * 100)}%
-              </span>
-            </div>
-            <span className="text-xs font-mono text-neutral-600 font-bold block mt-1 truncate">Test de Ciclado Activo</span>
-          </div>
-        </section>
-
-        {/* Cabecera y Selector de Tableros de Analítica */}
-        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 bg-[#FFFDF9] p-3.5 sm:p-4 2xl:p-5 rounded-xl border-2 border-black shadow-[4px_4px_0px_#000]">
-          <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
-            <div className="w-10 h-10 rounded-lg bg-[#FFD23F] border-2 border-black flex items-center justify-center text-black shrink-0 shadow-[2px_2px_0px_#000]">
-              <BarChart3 className="w-5 h-5 text-black" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-base sm:text-lg font-heading font-extrabold text-black">
-                  Tableros de Analítica & Rendimiento Operativo
-                </h3>
-                <span className="text-xs px-2.5 py-0.5 rounded-full bg-[#FFD23F] font-mono font-bold text-black border border-black shadow-[1px_1px_0px_#000] shrink-0 whitespace-nowrap">
-                  {dashboardView === "TODOS" ? "6 Paneles" : "4 Paneles"}
-                </span>
-              </div>
-              <p className="text-xs sm:text-sm text-neutral-700 font-medium">
-                Métricas en tiempo real: marcas, componentes, dictámenes QC, permanencia y logística SATI.
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 xl:inline-flex items-stretch xl:items-center gap-1.5 p-1 bg-[#FAF6EE] rounded-lg border-2 border-black text-xs font-mono shadow-[2px_2px_0px_#000] w-full xl:w-auto shrink-0">
-            <button
-              type="button"
-              onClick={() => setDashboardView("OPERATIVO")}
-              className={`px-2.5 sm:px-3 py-1.5 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                dashboardView === "OPERATIVO"
-                  ? "bg-black text-[#FFD23F] border-2 border-black font-heading font-extrabold shadow-[2px_2px_0px_#000]"
-                  : "bg-[#FFFDF9] text-black border-2 border-black font-heading font-bold shadow-[1px_1px_0px_#000] hover:bg-[#FFD23F]"
-              }`}
-            >
-              <Activity className="w-3.5 h-3.5 shrink-0" />
-              <span>Operativo & Calidad (4)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setDashboardView("LOGISTICA")}
-              className={`px-2.5 sm:px-3 py-1.5 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                dashboardView === "LOGISTICA"
-                  ? "bg-black text-[#FFD23F] border-2 border-black font-heading font-extrabold shadow-[2px_2px_0px_#000]"
-                  : "bg-[#FFFDF9] text-black border-2 border-black font-heading font-bold shadow-[1px_1px_0px_#000] hover:bg-[#FFD23F]"
-              }`}
-            >
-              <Truck className="w-3.5 h-3.5 shrink-0" />
-              <span>Logística & Cuentas (4)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setDashboardView("TODOS")}
-              className={`px-2.5 sm:px-3 py-1.5 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                dashboardView === "TODOS"
-                  ? "bg-black text-[#FFD23F] border-2 border-black font-heading font-extrabold shadow-[2px_2px_0px_#000]"
-                  : "bg-[#FFFDF9] text-black border-2 border-black font-heading font-bold shadow-[1px_1px_0px_#000] hover:bg-[#FFD23F]"
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5 shrink-0" />
-              <span>Ver Todos (6 Dashboards)</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Sección de Dashboards en Rejilla Responsiva */}
-        <section className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5 2xl:gap-6">
-
-          {/* DASHBOARD 1: Top Marcas */}
-          {(dashboardView === "OPERATIVO" || dashboardView === "TODOS") && (
-            <div className="bg-[#FFFDF9] p-4 sm:p-5 2xl:p-6 rounded-xl border-2 border-black shadow-[4px_4px_0px_#000] space-y-4 min-w-0">
-              <div className="flex justify-between items-start sm:items-center gap-2 flex-wrap">
-                <div className="min-w-0">
-                  <h3 className="text-base sm:text-lg font-heading font-extrabold text-black">
-                    Top Marcas de Equipos en Recepción
-                  </h3>
-                  <p className="text-xs sm:text-sm text-neutral-700 font-medium">
-                    Distribución según marcas con mayor flujo de servicio
-                  </p>
-                </div>
-                <span className="text-xs font-mono font-bold px-2.5 py-1 bg-[#FFD23F] rounded-full text-black border border-black shadow-[1px_1px_0px_#000] shrink-0 whitespace-nowrap">
-                  Sucursal CDE
-                </span>
-              </div>
-
-              <div className="space-y-3 pt-1">
-                {metrics.topBrands.map((brand, idx) => (
-                  <div
-                    key={idx}
-                    onClick={() => setSearchTerm(brand.name === searchTerm ? "" : brand.name)}
-                    className="space-y-1.5 cursor-pointer p-1.5 -mx-1.5 rounded-lg hover:bg-[#FAF6EE] transition-colors group"
-                    title={`Hacer clic para filtrar por ${brand.name}`}
-                  >
-                    <div className="flex justify-between text-xs sm:text-sm font-medium">
-                      <span className="text-black font-heading font-bold group-hover:text-amber-800 transition-colors">
-                        {brand.name}
-                      </span>
-                      <span className="text-neutral-800 font-mono font-bold">
-                        {brand.count} equipos ({brand.pct}%)
-                      </span>
-                    </div>
-                    <div className="w-full bg-[#FAF6EE] border-2 border-black rounded-full h-3 sm:h-3.5 overflow-hidden p-0.5 shadow-[1px_1px_0px_#000]">
-                      <div
-                        className={`h-full rounded-full transition-all duration-500 ${
-                          idx === 0
-                            ? "bg-black"
-                            : idx === 1
-                            ? "bg-neutral-800"
-                            : idx === 2
-                            ? "bg-neutral-600"
-                            : "bg-neutral-500"
-                        }`}
-                        style={{ width: `${Math.min(100, brand.pct * 3.5)}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="pt-3 text-xs sm:text-sm text-neutral-800 flex justify-between items-center border-t-2 border-black border-dashed font-mono font-bold">
-                <span>Mayor flujo de garantía: <strong className="text-black">{metrics.topBrands[0]?.name || "N/A"}</strong></span>
-                <span className="text-neutral-700">Auditoría SATI Activa</span>
-              </div>
-            </div>
-          )}
-
-          {/* DASHBOARD 2: Volumen por Tipo de Componente */}
-          {(dashboardView === "OPERATIVO" || dashboardView === "TODOS") && (
-            <div className="bg-[#FFFDF9] p-4 sm:p-5 2xl:p-6 rounded-xl border-2 border-black shadow-[4px_4px_0px_#000] space-y-4 min-w-0">
-              <div className="flex justify-between items-start sm:items-center gap-2 flex-wrap">
-                <div className="min-w-0">
-                  <h3 className="text-base sm:text-lg font-heading font-extrabold text-black">
-                    Volumen por Tipo de Componente
-                  </h3>
-                  <p className="text-xs sm:text-sm text-neutral-700 font-medium">
-                    Carga operativa ingresada por familia de producto
-                  </p>
-                </div>
-                <span className="text-xs font-mono font-bold px-2.5 py-1 bg-[#FFD23F] rounded-full text-black border border-black shadow-[1px_1px_0px_#000] shrink-0 whitespace-nowrap">
-                  Carga Operativa
-                </span>
-              </div>
-
-              <div className="space-y-3 pt-1">
-                {metrics.topCategories.map((cat, idx) => (
-                  <div
-                    key={idx}
-                    onClick={() => setCategoryFamily(cat.name === categoryFamily ? "TODOS" : cat.name)}
-                    className="space-y-1.5 cursor-pointer p-1.5 -mx-1.5 rounded-lg hover:bg-[#FAF6EE] transition-colors group"
-                    title={`Hacer clic para filtrar por categoría ${cat.name}`}
-                  >
-                    <div className="flex justify-between text-xs sm:text-sm font-medium">
-                      <span className="text-black font-heading font-bold group-hover:text-emerald-800 transition-colors">
-                        {cat.name}
-                      </span>
-                      <span className="text-neutral-800 font-mono font-bold">
-                        {cat.count} equipos ({cat.pct}%)
-                      </span>
-                    </div>
-                    <div className="w-full bg-[#FAF6EE] border-2 border-black rounded-full h-3 sm:h-3.5 overflow-hidden p-0.5 shadow-[1px_1px_0px_#000]">
-                      <div
-                        className={`h-full rounded-full transition-all duration-500 ${
-                          idx === 0
-                            ? "bg-[#2A9D8F]"
-                            : idx === 1
-                            ? "bg-blue-600"
-                            : idx === 2
-                            ? "bg-indigo-600"
-                            : "bg-[#E76F51]"
-                        }`}
-                        style={{ width: `${Math.min(100, cat.pct * 4)}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="pt-3 text-xs sm:text-sm text-neutral-800 flex justify-between items-center border-t-2 border-black border-dashed font-mono font-bold">
-                <span>Líder en volumen: <strong className="text-black">{metrics.topCategories[0]?.name || "N/A"}</strong></span>
-                <span className="text-neutral-700">Tasa de resolución: {metrics.tasaExitoQC}%</span>
-              </div>
-            </div>
-          )}
-
-          {/* DASHBOARD 3: Distribución de Resoluciones & Dictamen QC */}
-          <div className="bg-[#FFFDF9] p-4 sm:p-5 2xl:p-6 rounded-xl border-2 border-black shadow-[4px_4px_0px_#000] space-y-4 min-w-0">
-            <div className="flex justify-between items-start sm:items-center gap-2 flex-wrap">
-              <div className="min-w-0">
-                <h3 className="text-base sm:text-lg font-heading font-extrabold text-black flex items-center gap-1.5">
-                  <ShieldCheck className="w-5 h-5 text-[#2A9D8F] shrink-0" />
-                  <span>Distribución de Resoluciones & Dictamen QC</span>
-                </h3>
-                <p className="text-xs sm:text-sm text-neutral-700 font-medium">
-                  Efectividad de cierre técnico y dictámenes de garantía
-                </p>
-              </div>
-              <span className="text-xs font-mono font-bold px-2.5 py-1 bg-[#2A9D8F] text-white rounded-full border border-black shadow-[1px_1px_0px_#000] flex items-center gap-1 shrink-0 whitespace-nowrap">
-                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                QC Efectivo
-              </span>
-            </div>
-
-            <div className="space-y-3 pt-1">
-              {metrics.topResolutions.map((res, idx) => (
-                <div key={idx} className="space-y-1.5 p-1 -mx-1 rounded-lg">
-                  <div className="flex justify-between text-xs sm:text-sm font-medium">
-                    <span className="text-black font-heading font-bold flex items-center gap-2">
-                      <span className={`w-2.5 h-2.5 rounded-full border border-black ${res.barColor}`} />
-                      {res.name}
-                    </span>
-                    <span className="text-neutral-800 font-mono font-bold">
-                      {res.count} equipos ({res.pct}%)
-                    </span>
-                  </div>
-                  <div className="w-full bg-[#FAF6EE] border-2 border-black rounded-full h-3 sm:h-3.5 overflow-hidden p-0.5 shadow-[1px_1px_0px_#000]">
-                    <div
-                      className={`h-full rounded-full transition-all duration-500 ${res.barColor}`}
-                      style={{ width: `${Math.min(100, res.pct * 2.2)}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="pt-3 text-xs sm:text-sm text-neutral-800 flex justify-between items-center border-t-2 border-black border-dashed font-mono font-bold">
-              <span>Tasa de resolución positiva: <strong className="text-[#2A9D8F]">{metrics.tasaExitoQC}%</strong></span>
-              <span className="text-neutral-700">Garantía SATI Oficial</span>
-            </div>
-          </div>
-
-          {/* DASHBOARD 4: Tiempos de Permanencia & Control de Plazos */}
-          <div className="bg-[#FFFDF9] p-4 sm:p-5 2xl:p-6 rounded-xl border-2 border-black shadow-[4px_4px_0px_#000] space-y-4 min-w-0">
-            <div className="flex justify-between items-start sm:items-center gap-2 flex-wrap">
-              <div className="min-w-0">
-                <h3 className="text-base sm:text-lg font-heading font-extrabold text-black flex items-center gap-1.5">
-                  <Timer className="w-5 h-5 text-[#E76F51] shrink-0" />
-                  <span>Tiempos de Permanencia & Control de Plazos</span>
-                </h3>
-                <p className="text-xs sm:text-sm text-neutral-700 font-medium">
-                  Semáforo de antigüedad de equipos activos en taller / sucursal
-                </p>
-              </div>
-              <span className="text-xs font-mono font-bold px-2.5 py-1 bg-[#FFD23F] rounded-full text-black border border-black shadow-[1px_1px_0px_#000] shrink-0 whitespace-nowrap">
-                SLA & Plazos
-              </span>
-            </div>
-
-            <div className="space-y-3 pt-1">
-              {metrics.retentionBands.map((band, idx) => (
-                <div
-                  key={idx}
-                  onClick={() => {
-                    if (band.filterKey === "A_DEPOSITO") {
-                      setTransitFilter(transitFilter === "A_DEPOSITO" ? "TODOS" : "A_DEPOSITO");
-                    }
-                  }}
-                  className={`space-y-1.5 p-1.5 -mx-1.5 rounded-lg transition-colors ${
-                    band.filterKey === "A_DEPOSITO"
-                      ? "cursor-pointer hover:bg-rose-50 group"
-                      : ""
-                  }`}
-                  title={band.filterKey === "A_DEPOSITO" ? "Hacer clic para filtrar órdenes vencidas de depósito (>90d)" : undefined}
-                >
-                  <div className="flex justify-between text-xs sm:text-sm font-medium">
-                    <span className="text-black font-heading font-bold flex items-center gap-2">
-                      <span className={`w-2.5 h-2.5 rounded-full border border-black ${band.barColor}`} />
-                      <span className={band.filterKey === "A_DEPOSITO" ? "group-hover:text-rose-700 transition-colors" : ""}>
-                        {band.name}
-                      </span>
-                    </span>
-                    <span className="text-neutral-800 font-mono font-bold">
-                      {band.count} equipos ({band.pct}%)
-                    </span>
-                  </div>
-                  <div className="w-full bg-[#FAF6EE] border-2 border-black rounded-full h-3 sm:h-3.5 overflow-hidden p-0.5 shadow-[1px_1px_0px_#000]">
-                    <div
-                      className={`h-full rounded-full transition-all duration-500 ${band.barColor}`}
-                      style={{ width: `${Math.min(100, band.pct * 2.8)}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="pt-3 text-xs sm:text-sm text-neutral-800 flex justify-between items-center border-t-2 border-black border-dashed font-mono font-bold">
-              <span>Promedio de permanencia: <strong className="text-black">~{metrics.avgRetentionDays} días</strong></span>
-              <span className="text-neutral-700">
-                Plazo límite retiro: <strong className="text-[#E76F51] underline decoration-2">90 días</strong>
-              </span>
-            </div>
-          </div>
-
-          {/* DASHBOARD 5: Flujo Logístico & Retornos CDE ⇄ ASU */}
-          {(dashboardView === "LOGISTICA" || dashboardView === "TODOS") && (
-            <div className="bg-[#FFFDF9] p-4 sm:p-5 2xl:p-6 rounded-xl border-2 border-black shadow-[4px_4px_0px_#000] space-y-4 min-w-0">
-              <div className="flex justify-between items-start sm:items-center gap-2 flex-wrap">
-                <div className="min-w-0">
-                  <h3 className="text-base sm:text-lg font-heading font-extrabold text-black flex items-center gap-1.5">
-                    <Truck className="w-5 h-5 text-blue-600 shrink-0" />
-                    <span>Flujo Logístico & Retornos CDE ⇄ ASU</span>
-                  </h3>
-                  <p className="text-xs sm:text-sm text-neutral-700 font-medium">
-                    Trazabilidad física de transferencias entre Matriz CDE y Sucursal
-                  </p>
-                </div>
-                <span className="text-xs font-mono font-bold px-2.5 py-1 bg-[#FFD23F] rounded-full text-black border border-black shadow-[1px_1px_0px_#000] shrink-0 whitespace-nowrap">
-                  Inter-Sucursal
-                </span>
-              </div>
-
-              <div className="space-y-3 pt-1">
-                {metrics.logisticsBands.map((log, idx) => (
-                  <div
-                    key={idx}
-                    onClick={() => {
-                      if (log.filterKey !== "TODOS") {
-                        setTransitFilter(transitFilter === log.filterKey ? "TODOS" : log.filterKey);
-                      }
-                    }}
-                    className={`space-y-1.5 p-1.5 -mx-1.5 rounded-lg transition-colors ${
-                      log.filterKey !== "TODOS" ? "cursor-pointer hover:bg-[#FAF6EE] group" : ""
-                    }`}
-                    title={log.filterKey !== "TODOS" ? `Hacer clic para filtrar por ${log.name}` : undefined}
-                  >
-                    <div className="flex justify-between text-xs sm:text-sm font-medium">
-                      <span className="text-black font-heading font-bold flex items-center gap-2">
-                        <span className={`w-2.5 h-2.5 rounded-full border border-black ${log.barColor}`} />
-                        <span className={log.filterKey !== "TODOS" ? "group-hover:text-blue-800 transition-colors" : ""}>
-                          {log.name}
-                        </span>
-                      </span>
-                      <span className="text-neutral-800 font-mono font-bold">
-                        {log.count} equipos ({log.pct}%)
-                      </span>
-                    </div>
-                    <div className="w-full bg-[#FAF6EE] border-2 border-black rounded-full h-3 sm:h-3.5 overflow-hidden p-0.5 shadow-[1px_1px_0px_#000]">
-                      <div
-                        className={`h-full rounded-full transition-all duration-500 ${log.barColor}`}
-                        style={{ width: `${Math.min(100, log.pct * 3)}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="pt-3 text-xs sm:text-sm text-neutral-800 flex justify-between items-center border-t-2 border-black border-dashed font-mono font-bold">
-                <span>En camino activo: <strong className="text-blue-700 font-bold">{metrics.enCaminoCount} equipos</strong></span>
-                <span className="text-neutral-700">Recibidos en ASU: <strong className="text-[#2A9D8F] font-bold">{metrics.recibidosAsuCount}</strong></span>
-              </div>
-            </div>
-          )}
-
-          {/* DASHBOARD 6: Segmentación de Clientes & Cuentas */}
-          {(dashboardView === "LOGISTICA" || dashboardView === "TODOS") && (
-            <div className="bg-[#FFFDF9] p-4 sm:p-5 2xl:p-6 rounded-xl border-2 border-black shadow-[4px_4px_0px_#000] space-y-4 min-w-0">
-              <div className="flex justify-between items-start sm:items-center gap-2 flex-wrap">
-                <div className="min-w-0">
-                  <h3 className="text-base sm:text-lg font-heading font-extrabold text-black flex items-center gap-1.5">
-                    <Users className="w-5 h-5 text-indigo-600 shrink-0" />
-                    <span>Distribución por Origen & Tipo de Cliente</span>
-                  </h3>
-                  <p className="text-xs sm:text-sm text-neutral-700 font-medium">
-                    Carga asignada a particulares vs stock interno Danesa S.A.
-                  </p>
-                </div>
-                <span className="text-xs font-mono font-bold px-2.5 py-1 bg-[#FFD23F] rounded-full text-black border border-black shadow-[1px_1px_0px_#000] shrink-0 whitespace-nowrap">
-                  Cartera SATI
-                </span>
-              </div>
-
-              <div className="space-y-3 pt-1">
-                {/* Granularidad Principal: Particulares vs Danesa */}
-                <div
-                  onClick={() => setViewScope(viewScope === "CLIENTES_ASU" ? "TODOS" : "CLIENTES_ASU")}
-                  className="space-y-1.5 cursor-pointer p-1.5 -mx-1.5 rounded-lg hover:bg-[#FAF6EE] transition-colors group"
-                  title="Hacer clic para filtrar por Clientes Particulares ASU"
-                >
-                  <div className="flex justify-between text-xs sm:text-sm font-medium">
-                    <span className="text-black font-heading font-bold group-hover:text-blue-700 transition-colors">
-                      Clientes Particulares Asunción
-                    </span>
-                    <span className="text-neutral-800 font-mono font-bold">
-                      {metrics.particularesTotal} equipos ({metrics.particularesPct}%)
-                    </span>
-                  </div>
-                  <div className="w-full bg-[#FAF6EE] border-2 border-black rounded-full h-3 sm:h-3.5 overflow-hidden p-0.5 shadow-[1px_1px_0px_#000]">
-                    <div
-                      className="h-full rounded-full transition-all duration-500 bg-blue-600"
-                      style={{ width: `${Math.min(100, metrics.particularesPct)}%` }}
-                    />
-                  </div>
-                </div>
-
-                <div
-                  onClick={() => setViewScope(viewScope === "DANESA" ? "TODOS" : "DANESA")}
-                  className="space-y-1.5 cursor-pointer p-1.5 -mx-1.5 rounded-lg hover:bg-[#FAF6EE] transition-colors group"
-                  title="Hacer clic para filtrar por Stock Propio Danesa SA"
-                >
-                  <div className="flex justify-between text-xs sm:text-sm font-medium">
-                    <span className="text-black font-heading font-bold group-hover:text-amber-700 transition-colors">
-                      Stock Propio (Danesa S.A.)
-                    </span>
-                    <span className="text-neutral-800 font-mono font-bold">
-                      {metrics.danesaTotal} equipos ({metrics.danesaPct}%)
-                    </span>
-                  </div>
-                  <div className="w-full bg-[#FAF6EE] border-2 border-black rounded-full h-3 sm:h-3.5 overflow-hidden p-0.5 shadow-[1px_1px_0px_#000]">
-                    <div
-                      className="h-full rounded-full transition-all duration-500 bg-[#FFD23F]"
-                      style={{ width: `${Math.min(100, metrics.danesaPct)}%` }}
-                    />
-                  </div>
-                </div>
-
-                {/* Sub-lista de Top Cuentas */}
-                <div className="pt-2 border-t-2 border-black border-dashed">
-                  <span className="text-xs font-heading font-extrabold text-black uppercase tracking-wide block mb-2">
-                    Top Clientes Particulares Frecuentes
-                  </span>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {metrics.topClients.slice(0, 4).map((cli, idx) => (
-                      <div
-                        key={idx}
-                        onClick={() => setSearchTerm(cli.name === searchTerm ? "" : cli.name)}
-                        className="p-2.5 rounded-lg bg-[#FAF6EE] border-2 border-black shadow-[2px_2px_0px_#000] hover:bg-[#FFD23F] cursor-pointer transition-colors active:translate-x-[1px] active:translate-y-[1px]"
-                        title={`Filtrar por ${cli.name}`}
-                      >
-                        <div className="text-xs font-heading font-bold text-black truncate">
-                          {cli.name}
-                        </div>
-                        <div className="text-[11px] text-neutral-800 font-mono font-bold mt-0.5">
-                          {cli.count} órdenes registradas
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              <div className="pt-3 text-xs sm:text-sm text-neutral-800 flex justify-between items-center border-t-2 border-black border-dashed font-mono font-bold">
-                <span>Canal predominante: <strong className="text-black">{metrics.particularesPct >= metrics.danesaPct ? "Particulares" : "Danesa S.A."}</strong></span>
-                <span className="text-neutral-700">Trazabilidad SATI 100%</span>
-              </div>
-            </div>
-          )}
-
-        </section>
+        {/* Nuevo Tablero de Analítica & Rendimiento Operativo (Neo-Brutalismo Retro) */}
+        <RecepcionAnalyticsDashboard
+          metrics={metrics}
+          dashboardView={dashboardView}
+          onChangeDashboardView={setDashboardView}
+          dashboardBranch={dashboardBranch}
+          onChangeDashboardBranch={setDashboardBranch}
+          scopeTotalCount={scopeTickets.length}
+          cdeBranchCount={cdeBranchCount}
+          asuBranchCount={asuBranchCount}
+          analyticsFilter={analyticsFilter}
+          onChangeAnalyticsFilter={(next) => {
+            setAnalyticsFilter(next);
+            setCurrentPage(1);
+          }}
+          viewScope={viewScope}
+          onChangeViewScope={(nextScope) => {
+            setViewScope(nextScope);
+            setDashboardBranch("ALL");
+            setAnalyticsFilter(null);
+            setTransitFilter("TODOS");
+            setRecibidosDateFilter("TODAS");
+            setCurrentPage(1);
+          }}
+          searchTerm={searchTerm}
+          onFilterByClient={(cliName) => {
+            setSearchTerm(cliName === searchTerm ? "" : cliName);
+            setCurrentPage(1);
+          }}
+          onResetAll={() => {
+            setDashboardView("TODOS");
+            setDashboardBranch("ALL");
+            setAnalyticsFilter(null);
+            setTransitFilter("TODOS");
+            setRecibidosDateFilter("TODAS");
+            setStatusFilter("TODOS");
+            setCategoryFamily("TODOS");
+            setSelectedCategories([]);
+            setSearchTerm("");
+            setCurrentPage(1);
+          }}
+        />
 
         {/* Barra de Filtros, Selector de Ámbito Reestructurado y Búsqueda */}
         <section className="p-3.5 sm:p-4 bg-[#FFFDF9] rounded-xl border-2 border-black shadow-[4px_4px_0px_#000] space-y-3.5 sm:space-y-4">
@@ -4069,6 +3538,8 @@ ${dictamen.accText}`;
                   type="button"
                   onClick={() => {
                     setViewScope(s.key);
+                    setDashboardBranch("ALL");
+                    setAnalyticsFilter(null);
                     setTransitFilter("TODOS");
                     setRecibidosDateFilter("TODAS");
                     setStatusFilter("TODOS");
@@ -4147,7 +3618,7 @@ ${dictamen.accText}`;
               />
 
               {/* Resetear Filtros */}
-              {(statusFilter !== "TODOS" || categoryFamily !== "TODOS" || selectedCategories.length > 0 || transitFilter !== "TODOS" || recibidosDateFilter !== "TODAS" || searchTerm) && (
+              {(statusFilter !== "TODOS" || categoryFamily !== "TODOS" || selectedCategories.length > 0 || transitFilter !== "TODOS" || recibidosDateFilter !== "TODAS" || dashboardBranch !== "ALL" || analyticsFilter !== null || searchTerm) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -4156,6 +3627,8 @@ ${dictamen.accText}`;
                     setSelectedCategories([]);
                     setTransitFilter("TODOS");
                     setRecibidosDateFilter("TODAS");
+                    setDashboardBranch("ALL");
+                    setAnalyticsFilter(null);
                     setSearchTerm("");
                     setCurrentPage(1);
                   }}
